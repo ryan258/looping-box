@@ -1,7 +1,8 @@
 """Per-role model access via OpenRouter (OpenAI-compatible chat endpoint).
 
 Each role reads its model from `MODEL_<ROLE>` (e.g. MODEL_EXECUTION_ENGINE).
-The whole layer is gated: with no `OPENROUTER_API_KEY` or no model for a role,
+The whole layer is gated: with no model for a role, or no `OPENROUTER_API_KEY`
+for a non-loopback endpoint,
 `generate_if_enabled` returns None and the caller keeps its deterministic path,
 so the offline test suite and demos still work.
 
@@ -13,7 +14,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
+import sys
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,11 +26,15 @@ from urllib.parse import SplitResult, urlsplit
 from .paths import file_path
 
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
+_MAX_REQUEST_BYTES = 1024 * 1024
+_MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
 _env_loaded_for: dict[str, dict[str, str]] = {}
 # Only the model layer's own settings are read from `.env`: it must not be able to set
 # unrelated variables (e.g. LOOPING_BOX_REVIEW_KEY, LOOPING_BOX_ALLOW_NONINTERACTIVE).
 _ENV_PREFIXES = ("OPENROUTER_", "MODEL_")
+# Provider-reported numbers kept per call; `cost` is whatever the provider says (OpenRouter: USD).
+_USAGE_FIELDS = ("prompt_tokens", "completion_tokens", "total_tokens", "cost")
 
 
 class ModelError(RuntimeError):
@@ -43,6 +50,7 @@ class RoleSettings:
     model_id: str | None
     api_key: str | None = field(repr=False)
     base_url: str = field(repr=False)
+    numbered_source: bool = False
 
 
 def _read_workspace_settings(path: Path) -> dict[str, str]:
@@ -104,12 +112,28 @@ def role_settings(role: str, *, root: Path | str = ".") -> RoleSettings:
             model_id.encode("utf-8")
         except UnicodeError:
             raise ModelError("configured model ID is not valid UTF-8") from None
-    return RoleSettings(model_id, api_key, settings.get("OPENROUTER_BASE_URL", DEFAULT_BASE_URL))
+    base_url = settings.get("OPENROUTER_BASE_URL", DEFAULT_BASE_URL)
+    default_input = "numbered" if is_local(base_url) else "excerpt"
+    input_mode = settings.get("MODEL_EXECUTION_INPUT") or default_input
+    return RoleSettings(model_id, api_key, base_url, input_mode == "numbered")
 
 
 def is_enabled(role: str, *, root: Path | str = ".") -> bool:
     settings = load_env(root)
-    return bool(settings.get("OPENROUTER_API_KEY") and settings.get(f"MODEL_{role.upper()}"))
+    return bool(settings.get(f"MODEL_{role.upper()}") and (
+        settings.get("OPENROUTER_API_KEY") or is_local(settings.get("OPENROUTER_BASE_URL", DEFAULT_BASE_URL))))
+
+
+def is_local(base_url: str) -> bool:
+    """Loopback endpoint (Ollama, LM Studio): needs no API key and leaves no machine."""
+    try:
+        return parse_base_url(base_url).hostname in {"localhost", "127.0.0.1", "::1"}
+    except ValueError:
+        return False
+
+
+def settings_enabled(settings: RoleSettings) -> bool:
+    return bool(settings.model_id and (settings.api_key or is_local(settings.base_url)))
 
 
 def parse_base_url(value: str) -> SplitResult:
@@ -137,9 +161,13 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 # Injectable so tests never hit the network: (url, headers, body, timeout) -> raw text.
 def _http_post(url: str, headers: dict[str, str], body: bytes, timeout: float) -> str:
     request = urllib.request.Request(url, data=body, headers=headers, method="POST")
-    opener = urllib.request.build_opener(_NoRedirect())
+    opener = (urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect()) if is_local(url)
+              else urllib.request.build_opener(_NoRedirect()))
     with opener.open(request, timeout=timeout) as response:
-        return response.read().decode("utf-8")
+        data = response.read(_MAX_RESPONSE_BYTES + 1)
+        if len(data) > _MAX_RESPONSE_BYTES:
+            raise ValueError("provider response exceeds 4 MiB")
+        return data.decode("utf-8")
 
 
 _transport: Callable[[str, dict[str, str], bytes, float], str] = _http_post
@@ -179,7 +207,7 @@ def _complete(
     if not model:
         raise RuntimeError(f"no model configured for role {role!r} (set MODEL_{role.upper()})")
     api_key = settings.api_key
-    if not api_key:
+    if not api_key and not is_local(settings.base_url):
         raise RuntimeError("OPENROUTER_API_KEY is not set")
 
     try:
@@ -190,9 +218,13 @@ def _complete(
         {"role": "user", "content": prompt}
     ]
     body = json.dumps(
-        {"model": model, "messages": messages, "temperature": temperature}
+        {"model": model, "messages": messages, "temperature": temperature}, ensure_ascii=False,
     ).encode("utf-8")
-    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    if len(body) > _MAX_REQUEST_BYTES:
+        raise ModelError(f"{role} request exceeds 1 MiB")
+    headers = {"Content-Type": "application/json"}
+    if api_key and not is_local(base_url):
+        headers["Authorization"] = f"Bearer {api_key}"
 
     try:
         raw = _transport(f"{base_url}/chat/completions", headers, body, timeout)
@@ -209,6 +241,11 @@ def _complete(
             raise ValueError("provider response contained the configured API key")
         returned_model.encode("utf-8")
         response_sha256 = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        reported = data.get("usage")
+        usage = {name: value for name in _USAGE_FIELDS
+                 if isinstance(reported, dict) and (value := reported.get(name)) is not None
+                 and type(value) in {int, float} and 0 <= value <= sys.float_info.max
+                 and math.isfinite(value)}
     except Exception as exc:  # network, JSON, or unexpected provider shape
         raise ModelError(f"{role} model call failed: {_redact(exc, api_key)}") from None
     # temperature=0 is requested, but providers don't guarantee determinism, so
@@ -217,6 +254,7 @@ def _complete(
         "text": text,
         "model": returned_model,
         "response_sha256": response_sha256,
+        "usage": usage,
     }
 
 
@@ -231,6 +269,6 @@ def generate_if_enabled(
 ) -> dict[str, Any] | None:
     """Return a completion for the role, or None when the role isn't configured."""
     settings = _settings if _settings is not None else role_settings(role, root=root)
-    if not settings.api_key or not settings.model_id:
+    if not settings_enabled(settings):
         return None
     return _complete(role, prompt, settings, system, 0.0, timeout)

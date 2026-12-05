@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
+import shlex
 import shutil
 import sys
 import time
@@ -21,6 +23,7 @@ from ._util import (
     write_json as _write_json,
     write_bytes as _write_bytes,
 )
+from .scaffold import template_text
 from .validation import validate_data
 from .paths import UnsafePathError, contained_path, directory_path, file_path, read_validated, tree_entries
 from .phase1 import _validated_sop
@@ -38,18 +41,7 @@ from .eligibility import SourceReingestRequired
 WORLD_STATE_SCHEMA = "looping-box.world-state.v1"
 SUPERVISOR_BLOCKED_SCHEMA = "looping-box.supervisor.blocked.v1"
 
-DEFAULT_CONFIG = {
-    "schema": "looping-box.super-loop.config.v1",
-    "max_files_per_cycle": 20,
-    "max_payload_bytes": 65536,
-    "max_worker_runtime_seconds": 30,
-    "stale_lock_seconds": 300,
-    "workers": ["context_builder", "execution_engine"],
-    "dependencies": [
-        {"from": "phase1_delta", "to": "context_builder"},
-        {"from": "context_builder", "to": "execution_engine"},
-    ],
-}
+DEFAULT_CONFIG = json.loads(template_text("super_loop.json"))  # templates are the single source
 
 
 def run_supervisor(root: Path | str, *, now: str | None = None) -> dict[str, Any]:
@@ -60,7 +52,7 @@ def run_supervisor(root: Path | str, *, now: str | None = None) -> dict[str, Any
     # again under the lock so planning never relies on an unlocked snapshot.
     _read_config(root_path)
     _validated_sop(root_path, _resolve_under_root(root_path, "config/sops/phase1_ingestion.json"))
-    with _project_lock(root_path, generated_at, DEFAULT_CONFIG["stale_lock_seconds"]):
+    with _project_lock(root_path, generated_at):
         config = _read_config(root_path)
         _validated_sop(root_path, _resolve_under_root(root_path, "config/sops/phase1_ingestion.json"))
         # Validate the whole worker set while holding the same lock as writers.
@@ -122,18 +114,20 @@ def _initialize_standalone_world(root: Path) -> None:
 _RESOURCE_LIMIT_REASONS = {"file_count_limit", "payload_size_limit", "worker_timeout"}
 
 
-def _next_action(reason: str) -> str:
+def _next_action(reason: str, root: Path | None = None) -> str:
+    flag = f" --root {shlex.quote(str(root))}" if root is not None else ""
+    supervise = f"looping-box supervisor --once{flag}"
     if "source_reingest_required" in reason:
-        return "ingest the changed source with looping-box phase1, then retry the supervisor"
+        return f"ingest the changed source with looping-box phase1{flag}, then run {supervise}"
     if "model" in reason:
-        return "fix model configuration/provider availability, then run looping-box-supervisor --once"
+        return f"fix model configuration/provider availability, then run {supervise}"
     if "routing_disabled" in reason:
-        return "enable the required workers/dependency in config/super_loop.json, then run looping-box-supervisor --once"
+        return f"enable the required workers/dependency in config/super_loop.json, then run {supervise}"
     if any(code in reason for code in _RESOURCE_LIMIT_REASONS):
-        return "inspect retained work and raise the matching limit in config/super_loop.json, then run looping-box-supervisor --once"
+        return f"inspect retained work and raise the matching limit in config/super_loop.json, then run {supervise}"
     if "schema" in reason:
         return "preserve evidence; use a compatible version or deliberately migrate the named artifact"
-    return "preserve and inspect/restore the named evidence, then run looping-box-supervisor --once"
+    return f"preserve and inspect/restore the named evidence, then run {supervise}"
 
 
 def status_summary(root: Path | str) -> str:
@@ -141,26 +135,27 @@ def status_summary(root: Path | str) -> str:
     state = load_world_state(root_path)
     recovery = state["recovery"]
     pending = list_reviews(root_path)
+    review_cmd = f"looping-box review --root {shlex.quote(str(root_path))}"
     details = [f"last run: {state.get('last_run_at') or 'never (no run evidence)'}",
-               f"pending reviews: {len(pending)} (looping-box-review list)"]
+               f"pending reviews: {len(pending)} ({review_cmd} list)"]
     unverifiable = sum(bool(review.get("unverifiable_decision")) for review in pending)
     if unverifiable:
-        details.append(f"warning: {unverifiable} decision record(s) did not verify (run: looping-box-review key)")
+        details.append(f"warning: {unverifiable} decision record(s) did not verify (run: {review_cmd} key)")
     if recovery.get("last_error"):
         return "\n".join(["status: failed", f"error: {recovery['last_error']}", *details,
-                          "Next: " + _next_action(recovery["last_error"])])
+                          "Next: " + _next_action(recovery["last_error"], root_path)])
     if recovery.get("operator_action_required"):
         payload = recovery.get("pending_review_payload") or "cache/supervisor/blocked.json"
         reason = recovery.get("blocked_reason") or "review"
         if reason in _RESOURCE_LIMIT_REASONS or reason == "routing_disabled":
-            next_step = _next_action(reason)
+            next_step = _next_action(reason, root_path)
         else:
-            next_step = "inspect/decide pending reviews (looping-box-review approve|reject), or deliberately edit/remove source then ingest"
+            next_step = f"inspect/decide pending reviews ({review_cmd} approve|reject), or deliberately edit/remove source then ingest"
         return "\n".join(["status: operator action required", f"pending: {payload}", *details, f"Next: {next_step}"])
     if pending:
         return "\n".join(["status: operator action required", *details,
                           "Next: inspect/decide each pending review, or deliberately edit/remove source then ingest"])
-    return "\n".join(["status: clear", *details, "Next: ./startday.sh"])
+    return "\n".join(["status: clear", *details, f"Next: looping-box run --root {shlex.quote(str(root_path))}"])
 
 
 def _run_supervisor_locked(
@@ -599,7 +594,7 @@ def _run_worker_with_runtime(
 ) -> dict[str, Any]:
     started = time.monotonic()
     max_runtime = float(config.get("max_worker_runtime_seconds", DEFAULT_CONFIG["max_worker_runtime_seconds"]))
-    model_timeout = max(max_runtime, 0.001)
+    model_timeout = max(float(config.get("model_timeout_seconds", max_runtime)), 0.001)
     output = run_worker(
         root,
         worker_id,
@@ -610,6 +605,12 @@ def _run_worker_with_runtime(
     runtime_seconds = time.monotonic() - started
     output["runtime_seconds"] = round(runtime_seconds, 6)
     if runtime_seconds > max_runtime:
+        if output["status"] == "complete" and output.get("model_completed"):
+            output["errors"] = [*output["errors"], {
+                "code": "model_runtime_exceeded",
+                "message": f"{worker_id} completed its model work after the {max_runtime}-second budget",
+            }]
+            return output
         if output["status"] != "failed":
             output["status"] = "blocked"
         output["errors"] = [*output["errors"],
@@ -659,6 +660,8 @@ def _pending_payload_from_context(root: Path) -> str | None:
 
 
 def _append_audit(root: Path, generated_at: str, result: dict[str, Any], source_deltas: list[str]) -> None:
+    warnings = [entry for output in result["worker_outputs"] for entry in output["errors"]
+                if entry["code"] == "model_runtime_exceeded"]
     _append_audit_event(
         root,
         "supervisor",
@@ -670,6 +673,7 @@ def _append_audit(root: Path, generated_at: str, result: dict[str, Any], source_
             "source_deltas": source_deltas,
             "worker_statuses": {o["worker_id"]: o["status"] for o in result["worker_outputs"]},
             "blocked_reason": result["recovery"].get("blocked_reason"),
+            **({"runtime_warnings": warnings} if warnings else {}),
         },
     )
 
@@ -701,10 +705,14 @@ def main() -> int:
         print(f"busy: {exc}\nNext: wait for the current lock owner, then retry", file=sys.stderr)
         return 1
     except (ValueError, OSError) as exc:  # corrupt world state/config JSON, unknown schema, ...
-        print(f"error: evidence unavailable: {exc}\nNext: {_next_action(str(exc))}", file=sys.stderr)
+        print(f"error: evidence unavailable: {exc}\nNext: {_next_action(str(exc), args.root)}", file=sys.stderr)
         return 1
     print(f"status: {result['status']}")
     print(f"plan: {', '.join(result['plan']) if result['plan'] else 'none'}")
+    for output in result["worker_outputs"]:
+        for entry in output["errors"]:
+            if entry["code"] == "model_runtime_exceeded":
+                print(f"warning: {entry['message']}")
     if result["recovery"]["operator_action_required"]:
         print(f"pending: {result['recovery']['pending_review_payload']}")
     # Exit codes: 0 ok, 1 failed (retry after fixing) or busy, 2 blocked (operator action required).

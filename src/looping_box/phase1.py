@@ -35,7 +35,10 @@ from ._util import (
     write_bytes as _write_bytes,
     write_json as _write_json,
 )
-from .action_policy import _read_action_config, classify_reasons, match_keywords as _match_keywords
+from .action_policy import (
+    SECRET_REASON, _read_action_config, classify_reasons, find_secrets, match_keywords as _match_keywords,
+    redact_secrets,
+)
 from .paths import directory_path, file_path as _file_path, matching_files, read_validated, read_validated_snapshot, source_files
 from .queue_order import compare_delta_order, delta_order, persisted_delta_order, remember_delta_order
 from .validation import ValidationError, validate_data, validate_policy
@@ -417,14 +420,20 @@ def _run_phase1_locked(
     return delta
 
 
-def _derive_change(path: Path, reference: str, sop: dict[str, Any]) -> dict[str, Any]:
-    digest, size, text = _snapshot_input(path, sop["max_file_bytes"])
+def _derive_change(path: Path, reference: str, sop: dict[str, Any], *,
+                   snapshot: tuple[str, int, str | None] | None = None) -> dict[str, Any]:
+    digest, size, text = snapshot if snapshot is not None else _snapshot_input(path, sop["max_file_bytes"])
     if text is None:
         routes, reasons, excerpt = [], ["oversized_input"], ""
     else:
         routes = _match_routes(text, sop["routes"])
-        reasons = _match_keywords(_gate_text(path, text), sop["boundary_gate"]["requires_review_keywords"])
-        excerpt = _excerpt(text, sop["max_excerpt_chars"])
+        gate_text = _gate_text(path, text)
+        reasons = _match_keywords(gate_text, sop["boundary_gate"]["requires_review_keywords"])
+        if find_secrets(gate_text) and SECRET_REASON not in reasons:
+            reasons.append(SECRET_REASON)
+        safe_text = _redacted_source_text(path, text)
+        excerpt = _excerpt(safe_text if safe_text is not None else f"[REDACTED:{SECRET_REASON}]",
+                           sop["max_excerpt_chars"])
     return {"relative_path": reference, "sha256": digest, "size_bytes": size,
             "matched_routes": routes, "review_reasons": reasons, "excerpt": excerpt}
 
@@ -478,6 +487,14 @@ def _gate_text(path: Path, text: str) -> str:
     except (ValueError, RecursionError):
         return text
     return text + "\n" + decoded
+
+
+def _redacted_source_text(path: Path, text: str) -> str | None:
+    """Withhold JSON if decoded matches cannot be mapped safely to source spans."""
+    redacted = redact_secrets(text)
+    if path.suffix.lower() == ".json" and find_secrets(_gate_text(path, redacted)):
+        return None
+    return redacted
 
 
 def _ensure_layout(*directories: Path) -> None:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import functools
+import json
 import re
 import unicodedata
 from pathlib import Path
@@ -9,70 +10,9 @@ from typing import Any
 from ._util import resolve_under_root as _resolve_under_root
 from .validation import validate_data
 from .paths import read_validated
+from .scaffold import template_text
 
-DEFAULT_ACTION_CLASSES = {
-    "default_class": "review_required",
-    "classes": {
-        "safe_local_transform": ["docs", "format", "summarize"],
-        "review_required": [
-            "commit",
-            "push",
-            "deploy",
-            "deployment",
-            "redeploy",
-            "publish",
-            "republish",
-            "send",
-            "resend",
-            "email",
-            "execute",
-            "run script",
-            "delete",
-            "deletion",
-            "remove",
-            "rm -rf",
-            "sudo",
-            "drop table",
-            "truncate table",
-            "git reset --hard",
-            "terraform apply",
-            "kubectl apply",
-            "wire transfer",
-            "transfer funds",
-            "bank transfer",
-            "| sh",
-            "| bash",
-            "rm -fr",
-            "rm -r",
-            "chmod 777",
-            "drop database",
-            "post to",
-            "tweet",
-            "transfer",
-            "wire",
-            "pay",
-            "payment",
-            "invoice",
-            "merge",
-            "upload",
-            "oversized_input",
-        ],
-        "blocked": [
-            "credential",
-            "secret",
-            "production",
-            "password",
-            "api key",
-            "private key",
-            "access token",
-            "auth token",
-            "bearer",
-            "ssh key",
-            "apikey",
-        ],
-        "forbidden": [],
-    },
-}
+DEFAULT_ACTION_CLASSES = json.loads(template_text("action_classes.json"))  # templates are the single source
 
 
 # --- keyword matching --------------------------------------------------------
@@ -148,6 +88,37 @@ def match_keywords(text: str, keywords: list[str]) -> list[str]:
         if str(keyword) not in matches and pattern is not None and any(pattern.search(hay) for hay in haystacks):
             matches.append(str(keyword))
     return matches
+
+
+# --- secret material ----------------------------------------------------------
+#
+# Words such as "secret" describe; these patterns match the material itself. A hit
+# adds the built-in reason SECRET_REASON (mapped to "blocked" in shipped classes)
+# and the matched text is redacted before building excerpts and model inputs.
+SECRET_REASON = "secret_pattern"
+_SECRET_PATTERNS = re.compile("|".join((
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)",
+    r"\bAKIA[0-9A-Z]{16}\b",                       # AWS access key ID
+    r"\bgh[pousr]_[A-Za-z0-9]{36,}\b",             # GitHub tokens
+    r"\bgithub_pat_[A-Za-z0-9_]{40,}\b",           # GitHub fine-grained tokens
+    r"\bsk-[A-Za-z0-9_-]{20,}",                     # OpenAI/Anthropic/OpenRouter-style keys
+    r"\bxox[abposr]-[A-Za-z0-9-]{10,}",             # Slack tokens
+    r"\bAIza[0-9A-Za-z_-]{35}\b",                  # Google API keys
+    r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",  # JWTs
+)))
+
+
+def find_secrets(text: str) -> list[re.Match[str]]:
+    return list(_SECRET_PATTERNS.finditer(text))
+
+
+def redact_secrets(text: str) -> str:
+    # Leave line breaks in place so citations still use original source numbers.
+    def replacement(match: re.Match[str]) -> str:
+        breaks = re.findall(r"\r\n|[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]", match.group(0))
+        return f"[REDACTED:{SECRET_REASON}]" + "".join(breaks)
+
+    return _SECRET_PATTERNS.sub(replacement, text)
 
 
 # --- action classification ---------------------------------------------------
