@@ -2,7 +2,7 @@
 # Section H winner: the Dungeon Master's table. Players propose, the DM rules, the log is the campaign.
 set -euo pipefail
 export DEMO_APPROVER=DM
-source "$(dirname "${BASH_SOURCE[0]}")/../demo-env.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/demo-env.sh"
 demo_reset
 
 echo "DEMO H: every player turn is a file. Risky ones wait for the Dungeon Master."

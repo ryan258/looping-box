@@ -1,5 +1,5 @@
 # Sourced by the demo scripts. Each fixture uses a fresh, offline workspace.
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export OPENROUTER_API_KEY= MODEL_CONTEXT_BUILDER= MODEL_EXECUTION_ENGINE= MODEL_VERIFIER=
 unset OPENROUTER_BASE_URL LOOPING_BOX_ALLOW_NONINTERACTIVE
 export LOOPING_BOX_REVIEW_KEY="demo-key-not-a-secret"

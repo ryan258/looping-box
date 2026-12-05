@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Section G winner: gate tuning as a service. Measure on a client's incidents, tune, re-measure.
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/../demo-env.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/demo-env.sh"
 demo_reset
 
 measure() {

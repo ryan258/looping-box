@@ -122,6 +122,7 @@ def run_example(selected, root, env, record_dir, api_key):
             OPENROUTER_API_KEY=api_key,
             OPENROUTER_BASE_URL="https://openrouter.ai/api/v1",
             MODEL_EXECUTION_ENGINE=example_runs.FREE_MODEL,
+            MODEL_EXECUTION_INPUT="excerpt",
         )
         run_command = [sys.executable, str(Path(example_runs.__file__).resolve()), str(record_dir), selected["id"]]
         print(f"Draft model: {example_runs.FREE_MODEL}. Eligible sample excerpts go to OpenRouter.", flush=True)

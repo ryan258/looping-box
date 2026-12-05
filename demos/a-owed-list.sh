@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Section A winner: "What do I owe people?" Meeting notes in, a follow-up list out.
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/../demo-env.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/demo-env.sh"
 demo_reset
 
 echo "DEMO A: your notes sort themselves into 'done' and 'you owe someone'."

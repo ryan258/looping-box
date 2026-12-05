@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Section D winner: an overclaim tripwire for marketing copy. Your own words, your own gate.
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/../demo-env.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/demo-env.sh"
 demo_reset
 
 echo "DEMO D: hold copy that overclaims until a human looks at it."

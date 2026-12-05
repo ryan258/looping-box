@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Section E winner: a CI forcing function. Inspect the reason for exit 2.
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/../demo-env.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/demo-env.sh"
 demo_reset
 
 ci() {  # what a pipeline step would do: run, capture the exit code, branch on it

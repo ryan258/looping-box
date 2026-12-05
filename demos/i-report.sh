@@ -2,7 +2,7 @@
 # Section I winner: `looping-box report`, the quarterly "what did we hold" summary (was a roadmap item).
 set -euo pipefail
 export DEMO_APPROVER=demo-reviewer
-source "$(dirname "${BASH_SOURCE[0]}")/../demo-env.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/demo-env.sh"
 demo_reset
 
 echo "DEMO I: a week of activity, then one markdown report."

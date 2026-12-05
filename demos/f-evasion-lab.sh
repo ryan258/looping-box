@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Section F winner: an evasion lab. Try to beat the gate, then see what still beats it.
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/../demo-env.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/demo-env.sh"
 
 echo "DEMO F: the gate is a tripwire. Here is exactly what it catches and what it misses."
 echo "------------------------------------------------------------"

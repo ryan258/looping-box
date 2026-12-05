@@ -2,7 +2,7 @@
 # Section C winner: tamper-evident approvals. Edit the evidence and watch it fail.
 set -euo pipefail
 export DEMO_APPROVER=demo-reviewer
-source "$(dirname "${BASH_SOURCE[0]}")/../demo-env.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/demo-env.sh"
 demo_reset
 
 echo "DEMO C: who approved what, and can anyone quietly change it?"

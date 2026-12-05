@@ -15,7 +15,7 @@ startday 2
 
 echo
 echo "------------------------------------------------------------"
-echo "Held for review. The list shows the review ID and the saved record."
+echo "Held for review. The list shows the review ID, class, saved record, source, and reasons."
 echo
 lb review list
 
