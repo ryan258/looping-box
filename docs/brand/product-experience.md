@@ -8,8 +8,8 @@ Looping Box should feel like a short routine someone can leave and resume. These
 | --- | --- | --- |
 | Start | One invocation from the known workspace | `looping-box run` |
 | Inspect | Whether the pass completed, is idle, is blocked, or failed | `looping-box status` |
-| Open the result | The saved Markdown location and the adjacent evidence | `cache/workers/execution_engine/draft.md` and `draft.json` |
-| Decide | The held source, the matched wording, and what a decision permits | `looping-box review list` and `looping-box review show REVIEW_ID` |
+| Open the result | The saved Markdown location and the adjacent evidence | `cache/workers/execution_engine/draft.md`, `draft.json`, and `drafts/` |
+| Decide | The held source, the matched wording, and what a decision permits | `looping-box review list`, `review show REVIEW_ID`, and `review next` |
 | Return | The current state and the next action | `looping-box status` · [Recovery guide](../RECOVERY.md) |
 | Try a sample | A short number, the expected first-pass result, and one follow-up | `python3.14 demos/examples.py 45 --shell` · [Example guide](../50-offline-examples.md) |
 | Reopen a model-assisted sample | Its original draft, returned model, and reported cost | `python3.14 demos/examples.py --runs 22` · [Run history](../50-offline-examples.md#review-saved-free-runs) |

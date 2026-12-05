@@ -27,6 +27,10 @@ send data to the configured HTTP(S) endpoint.
   with the review log to identify missing events.
 - Atomic replacement preserves individual complete files. Artifacts precede
   successful-consumption markers; detected inconsistencies fail visibly.
+- Token-shaped secret patterns (`secret_pattern`) are held in the `blocked`
+  action class and redacted from stored excerpts and numbered model input. The
+  optional verifier model never receives `blocked`-class excerpts
+  (`model_review_skipped`).
 
 ## OpenRouter example runs
 
@@ -51,15 +55,19 @@ records are kept in `logs/transactions/`. [Example guide](50-offline-examples.md
    authenticated identity. A process running as the operator can bypass controls.
 3. **Unanchored audit history.** Complete chain recomputation, valid-suffix
    removal, or deletion of all logs cannot be detected without an external anchor.
+   `looping-box anchor --to FILE` records heads elsewhere and `--check` detects a
+   rewrite of anchored events; events after the last anchor stay unanchored.
 4. **Unbounded overall ingestion and storage.** Oversized files are streamed for
    hashing; they still cause disk reads. Global scan count/I/O and disk growth
    are not capped. Per-worker limits do not establish global bounds.
-5. **Post-return runtime checks.** A slow call is not forcibly interrupted at
-   the configured worker budget. Requests/charges already made cannot be undone.
-   There is no hard subprocess deadline or total memory cap.
-6. **Excerpt-only drafts.** Default excerpts are at most 500 characters. Offline
-   drafting copies excerpts; full-content understanding and draft quality are
-   not guaranteed. Oversized approved inputs supply empty excerpts.
+5. **Post-return runtime checks.** A completed model result can survive a runtime
+   overrun with a warning. Failed and unfinished work still follows the recovery
+   path, and payload limits still apply. The request timeout limits transport
+   operations. There is no hard subprocess deadline or total memory cap.
+6. **Bounded drafting input.** Offline and default remote drafts use excerpts.
+   Loopback and explicitly enabled remote numbered input can use up to 12,000
+   screened characters per source. Oversized approved sources supply no drafting
+   text to the model. Citation flags check line bounds.
 7. **Operator-managed retention.** State, history, archives, logs, and old reviews
    accumulate. There is no automatic compaction or encrypted storage.
 8. **Partial crash recovery.** Individual writes are atomic; multi-file updates
@@ -69,8 +77,17 @@ records are kept in `logs/transactions/`. [Example guide](50-offline-examples.md
    filesystems, multiple machines, and distributed workers are unsupported.
 10. **Model uncertainty and disclosure.** Prompts are not complete injection
     defenses. Advisory verifier passes do not establish safety or factual
-    accuracy. Enabled roles send unredacted excerpts/context/review content to
-    the chosen endpoint; there is no automatic secret redaction.
+    accuracy. Enabled roles send content to the chosen endpoint. Recognized
+    secret material is redacted from excerpts and numbered input. Unrecognized
+    sensitive content can still be sent. Loopback requests omit provider
+    authorization and bypass environment proxies. A separately running model
+    service controls its own network behavior.
+
+Backups and exports contain private evidence. A manifest and internal chains
+verify consistency. An independently retained anchor helps detect a complete
+rewrite. The review key is needed for decision signature verification and should
+be kept separately. Restore stages files privately and validates the staged
+workspace before making it available.
 
 Keep keys and `.env` private. Review content before enabling a model role, and
 preserve evidence when diagnostics fail. No benchmark, SLA, regulatory

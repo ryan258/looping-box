@@ -16,7 +16,7 @@ python3.14 demos/examples.py 45 --shell
 ```
 
 The launcher prints the workspace path, CLI result, and follow-up. The numbered
-scripts `./demo-1.sh` through `./demo-3.sh` and `./demos/run-all.sh` also create
+scripts `demos/demo-1.sh` through `demos/demo-3.sh` and `./demos/run-all.sh` also create
 disposable workspaces with provider settings disabled. The sales walkthrough
 gives you a talk track for the three scripts. [Sales demos](sales-demos.md)
 
@@ -82,7 +82,8 @@ looping-box run                    # exits 2: blocked by review
 looping-box review list            # exits 0: successful inspection
 ```
 
-Replace `REVIEW_ID` with the returned ID and inspect the source before approving.
+Replace `REVIEW_ID` with the returned ID and inspect the source before approving
+(or run `looping-box review next` to walk pending reviews one by one):
 
 ```sh
 looping-box review show REVIEW_ID
@@ -162,6 +163,7 @@ can break coordination. See [RECOVERY](RECOVERY.md).
 
 ```sh
 looping-box worker context_builder --dry-run
+looping-box gate explain "$demo_root/inbox/notes.txt"
 looping-box doctor
 looping-box review audit
 looping-box report --since 2026-10

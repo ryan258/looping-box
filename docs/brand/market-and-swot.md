@@ -38,10 +38,10 @@ The fit judgments in this table are strategic inferences from documented workflo
 
 ### Weaknesses · Internal evidence
 
-- **First-run and review effort.** The CLI assumes some terminal familiarity. The normal review flow asks for an ID, a note, and typed terminal confirmation, which matters for Ryan’s workflow. [Review commands](../../README.md) · [Review effort proposal](../../ROADMAP.md)
-- **Narrow input and draft scope.** The shipped input formats are `.md`, `.txt`, and `.json`. The default 500-character excerpt limit and excerpt assembly constrain usefulness for full-document synthesis. [Processing defaults](../../README.md) · [Excerpt limits](../THREAT-MODEL.md)
-- **Bounded review and evidence.** Configured language matching can miss phrases or over-hold routine text. Local integrity checks have a limited threat model and the audit chain has no external anchor. [Threat model](../THREAT-MODEL.md)
-- **Candidate acceptance.** The project targets one operator on local macOS or Linux storage. Recorded offline acceptance exists for a specific environment. The project review still lists the CI platform matrix and real-terminal procedure as outstanding. [Acceptance record](../../acceptance-results.md) · [Review status](../../REVIEW.md)
+- **First-run and review effort.** The CLI assumes some terminal familiarity. `review next` walks pending items interactively while keeping explicit decisions, notes, and terminal confirmation, which still matters for Ryan’s workflow. [Review commands](../../README.md) · [Review effort proposal](../../ROADMAP.md)
+- **Narrow input and draft scope.** The shipped input formats are `.md`, `.txt`, and `.json`. Offline and default remote drafts use 500-character excerpts; loopback and opt-in remote drafting read up to 12,000 screened characters per source, while chunking for larger sources remains on the roadmap. [Processing defaults](../../README.md) · [Drafting limits](../THREAT-MODEL.md)
+- **Bounded review and evidence.** Configured language matching can miss phrases or over-hold routine text. Audit chains need an independently retained anchor to detect a complete rewrite. [Threat model](../THREAT-MODEL.md)
+- **Candidate acceptance.** The project targets one operator on local macOS or Linux storage. Recorded offline acceptance exists for a specific environment. The project review still lists the CI platform matrix and real-terminal procedure as outstanding. [Acceptance record](../acceptance-results.md) · [Review status](../../REVIEW.md)
 - **Model variability.** A free-model run depends on provider availability and rate limits. Model selection and draft wording can vary, so the value of a draft still depends on the operator's review. [Example guide](../50-offline-examples.md#try-a-free-openrouter-draft)
 
 ### Opportunities · Hypotheses to validate

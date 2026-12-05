@@ -14,8 +14,8 @@ are held for review. **Approved for drafting** means a signed decision makes
 that source eligible for a later local draft. Sending, publishing, and deploying
 happen separately in the operator's own tools.
 
-**0.2.0 is a private local release candidate under acceptance.** The target is
-Python 3.9–3.15 on macOS or Linux, with one operator and local disk. See
+**0.2.0 is a private local release candidate for Ryan’s own use.** The target is
+Python 3.9–3.15 on macOS or Linux with local disk. See
 [review status](REVIEW.md) for remaining acceptance work and
 [the threat model](docs/THREAT-MODEL.md) for limits.
 
@@ -23,14 +23,19 @@ Python 3.9–3.15 on macOS or Linux, with one operator and local disk. See
 
 ## Start offline
 
-From this checkout, create a virtual environment with a supported Python
-version. This example uses Python 3.14 and starts a fresh workspace.
+```sh
+pipx install .                      # or: python3 -m venv .venv && . .venv/bin/activate && pip install .
+looping-box init ~/looping-workspace
+echo 'Project docs: summarize the backlog.' > ~/looping-workspace/inbox/notes.txt
+looping-box run --root ~/looping-workspace
+cat ~/looping-workspace/cache/workers/execution_engine/draft.md
+```
+
+To try it without touching your shell settings or `~/.config`, run the isolated
+trial below from a virtual environment. It uses a throwaway workspace and
+forces every model role off.
 
 ```sh
-python3.14 -m venv .venv
-. .venv/bin/activate
-python -m pip install .
-
 (
   demo_root="$(mktemp -d)" || exit 1
   export OPENROUTER_API_KEY= MODEL_CONTEXT_BUILDER= MODEL_EXECUTION_ENGINE= MODEL_VERIFIER=
@@ -56,7 +61,7 @@ Installation may fetch build tooling. The runtime uses the standard library.
 For source development, `python -m pip install -e .` in the virtual environment
 is also supported. The checkout's `./startday.sh` uses its `src/` package. A local
 wheel can be built with `python -m pip wheel --no-deps . --wheel-dir dist`, then installed
-by its filename. Default configuration and runtime schemas are package data;
+by its filename. Default configuration, profiles, and draft templates are package data; runtime schemas are built into the package;
 a checkout is not intended to be required after installation. Installed-wheel
 acceptance and the platform matrix remain separate verification gates.
 
@@ -95,13 +100,13 @@ python3.14 demos/examples.py --runs 22
 
 ## Commands and roots
 
-`looping-box --help` lists commands. `python -m looping_box` uses the same CLI.
+`looping-box --help` lists commands and `--version` prints the installed version. `python -m looping_box` uses the same CLI.
 The legacy `looping-box-phase1`, `looping-box-supervisor`, `looping-box-worker`,
 and `looping-box-review` entry points remain supported.
 
 | Command | Purpose |
 |---|---|
-| `init [DIR]` | Create missing scaffold; keep existing files |
+| `init [DIR] [--profile notes]` | Create missing scaffold; keep existing files |
 | `run [--root R]` | Default ingestion followed by one supervisor pass |
 | `status [--root R]` | Inspect saved recovery and live review evidence |
 | `phase1 [--root R]` | Ingest only; accepts contained custom paths |
@@ -109,11 +114,17 @@ and `looping-box-review` entry points remain supported.
 | `supervisor --status [--root R]` | Inspect only; wins if both flags occur |
 | `worker context_builder --dry-run [--root R]` | Plan context work without writes or model calls |
 | `worker execution_engine [--root R]` | Write drafts from eligible current context |
-| `review [--root R] list` | List current reviews |
+| `review [--root R] list [--json]` | List current reviews |
+| `review [--root R] next` | Walk pending reviews in a terminal: approve, reject, skip, quit |
 | `review [--root R] show ID` | Inspect one current review |
 | `review [--root R] approve ID --note TEXT` | Record signed approval for drafting |
 | `review [--root R] reject ID --note TEXT` | Record a signed rejection |
 | `review [--root R] key` / `audit` | Inspect key usability / audit chains |
+| `gate [--root R] explain FILE` | Read-only: reasons, classes, and matching lines (exit 2 = would hold) |
+| `gate [--root R] eval DIR` | Read-only: score the gate on `DIR/hold/*` and `DIR/pass/*` |
+| `export` / `backup [--root R] --out FILE` | Evidence bundle / whole-workspace backup (`.tar.gz`) |
+| `verify FILE` · `restore FILE DIR` | Check a bundle; restore a backup into an empty directory |
+| `anchor [--root R] [--to FILE \| --check FILE]` | Record or check audit-chain heads outside the workspace |
 | `doctor [--root R]` | Read-only local checks and remedies |
 | `report [--root R] [--since PREFIX]` | Markdown activity and integrity report |
 
@@ -141,6 +152,9 @@ gate keywords and smaller input byte limit still apply.
 | Phase 1 | Ingested, including held items | Failed or busy | Usage error |
 | Status, review list/show/key | Inspection succeeded, including blocked status | Invalid/unavailable evidence or unknown ID | Usage error |
 | Approve/reject | Decision recorded | Declined, verification failed, invalid evidence, or busy | Usage error |
+| Review next | Queue walked or empty | Declined, non-TTY, or review/evidence error | Usage error |
+| Gate explain / eval | Clear / exact match | Invalid path, SOP, or I/O error | Would hold / miss or false alarm, or usage error |
+| Export, backup, verify, restore, anchor | Succeeded or verified | Verification failed, invalid evidence, error, or busy | Usage error |
 | Doctor | No failures; warnings allowed | Failure findings | Usage error |
 | Report/audit | Available chains valid | Broken chain or invalid/unreadable evidence | Usage error |
 | Init | Scaffold ready | Invalid path/config or I/O failure | Usage error |
@@ -168,16 +182,30 @@ configuration keys are errors. See [schema documents](docs/schemas/) and the
 | `max_file_bytes` | 1,000,000 |
 | `max_files_per_cycle` | 20 processable change entries before collapse |
 | `max_payload_bytes` | 65,536 |
-| `max_worker_runtime_seconds` | 30 |
-| `stale_lock_seconds` | 300; deprecated compatibility field, never permits lock stealing |
+| `max_worker_runtime_seconds` | 120 seconds for the post-run check |
+| `model_timeout_seconds` | Optional per-request transport timeout. Uses the worker limit when omitted |
+| `stale_lock_seconds` | Not shipped; deprecated, accepted in older configs and ignored |
 | Workers / routing | `phase1_delta → context_builder → execution_engine` |
 
-Routing matches documentation, task-backlog, and context keywords. The gate
+Routing matches documentation, task-backlog, and context keywords (the `notes` profile also adds a `meeting_notes` route). The gate
 matches configured content terms before deduplication. It normalizes selected
 Unicode look-alikes, spacing, underscores, and simple inflections; unlisted
 language can evade it. Every gate term must have one explicit action-class
 mapping in `config/action_classes.json`. An empty gate-keyword list is valid but doctor
-warns. Empty worker/edge lists disable routing; eligible work then remains blocked.
+warns.
+
+Independent of the keyword list, common token shapes (PEM private-key blocks, AWS,
+GitHub, Slack, Google, `sk-` keys, JWTs) add the reason `secret_pattern`, shipped
+as `blocked`, and are replaced with `[REDACTED:secret_pattern]` in stored excerpts.
+The source file itself is untouched. These are shape checks, not a secret scanner.
+
+The default term list is strict and holds everyday words such as "pay", "merge",
+and "production". For a notes inbox, `looping-box init DIR --profile notes`
+writes a narrower list (destructive shell, piped installs, money transfers,
+credentials). Check a change before relying on it: `gate explain FILE` shows why
+one file would hold, and `gate eval DIR` counts misses and false alarms over your
+own supported samples. Both `hold/` and `pass/` need samples. Empty worker/edge
+lists disable routing and leave eligible work blocked.
 
 Within the file cap, hashing and decoding use one bounded byte snapshot.
 Oversized inputs are **streamed for hashing**, held as `oversized_input`, and
@@ -222,6 +250,10 @@ from your own terminal. It includes the workspace you approved in. The
 shows how to check the resulting draft.
 
 To reject the item, use `looping-box review reject REVIEW_ID --note 'Do not include this source'`.
+`looping-box review next` walks the queue in a terminal: it shows the source,
+reasons, and redacted excerpt, then takes `a`, `r`, `s`, or `q` and a note
+(Enter accepts the default). A `blocked` item needs a typed `override`; a
+`forbidden` item cannot be approved there.
 Approval normally requires an interactive terminal. Notes must be nonblank.
 `blocked` requires `--allow-blocked`; `forbidden` cannot be approved.
 Approval rechecks current source and policy. New approvals bind the signed
@@ -241,18 +273,47 @@ key files are refused. `review key` does not print key bytes. Attribution uses
 
 To enable a model role in a workspace, copy its `.env.example` to `.env` and
 set private permissions with `chmod 600 .env`. The example key and all three
-model IDs are blank. A role needs both `OPENROUTER_API_KEY` and its ID (`MODEL_CONTEXT_BUILDER`,
-`MODEL_EXECUTION_ENGINE`, or `MODEL_VERIFIER`). The default endpoint is
+model IDs are blank. A role needs its ID (`MODEL_CONTEXT_BUILDER`,
+`MODEL_EXECUTION_ENGINE`, or `MODEL_VERIFIER`) and `OPENROUTER_API_KEY`; a loopback
+endpoint needs no key and is sent no `Authorization` header. The default endpoint is
 `https://openrouter.ai/api/v1`. A configured base URL must use HTTP(S) with
 a host and optional path.
 Process values override `.env`, including an explicitly empty value. Only
 `OPENROUTER_*` and `MODEL_*` load from that file, once per resolved root per
-process. Workspace values stay scoped to that root. Changes to the configured execution-model ID invalidate execution work;
-context-builder/verifier model changes and key changes alone do not.
+process. Workspace values stay scoped to that root. The execution-model ID,
+endpoint, input mode, and templates selected for the current context determine
+when to redraft. Edits to unrelated templates and key-only changes under the
+same model configuration leave the draft current.
 
-Enabled roles send excerpts/context or review content to the configured endpoint.
+**Local model.** Ollama or LM Studio serve an OpenAI-compatible
+endpoint on this machine:
+
+```sh
+OPENROUTER_BASE_URL=http://127.0.0.1:11434/v1   # Ollama; LM Studio is usually :1234/v1
+MODEL_EXECUTION_ENGINE=llama3.1
+```
+
+**Model drafts.** Remote endpoints receive screened excerpts by default.
+Set `MODEL_EXECUTION_INPUT=numbered` to send more text to a remote endpoint.
+Loopback uses numbered input by default. Set `MODEL_EXECUTION_INPUT=excerpt`
+to use excerpts with either endpoint. Numbered input uses up to 12,000
+characters per source plus a truncation marker, with recognized secrets redacted
+and the ingested hash checked. Oversized sources are never sent for drafting. The first matched route with a
+`config/drafts/<route>.md` template sets the draft's format; route order in the SOP decides.
+`init` ships templates for `meeting_notes` (a route in the notes profile), `task_backlog`,
+`documentation`, and `context_package`. Drafts cite lines as `[L3]` or `[L3-L7]`; citations of
+lines the model was not shown are listed as `invalid_citations` and kept visible. Provider-reported
+usage (tokens, cost) is recorded in `draft.json` and `draft.md`. The report shows
+usage for the latest completed draft batch when available. Each source also gets a
+file at `cache/workers/execution_engine/drafts/<source>.md` with provenance. Removed and
+newly held sources move to `history/source_drafts/` inside the worker directory.
+
+The context-builder role writes a standalone summary to `context_package.md`; drafts never
+use model output from another role as input. The verifier role is never sent the text of
+`blocked`-class items. A loopback endpoint such as `http://127.0.0.1:11434/v1` keeps
+Looping Box’s connection on this machine. The model service controls its own traffic.
 Provider redirects and responses containing the configured API key are rejected.
-Prompts may contain unredacted source excerpts. Provider requests may incur charges.
+Apart from secret-shaped strings, prompts contain source text unredacted. Provider requests may incur charges.
 The optional verifier is advisory and can add a block; it cannot override failed
 deterministic checks. Prompts are not a complete injection defense.
 
@@ -268,8 +329,31 @@ Mutators use a nonblocking POSIX kernel lock. `.looping_box.lock` stays on disk;
 its presence/age does not imply ownership. Do not unlink it to clear a busy run.
 Writes replace individual files atomically; there is no general multi-file
 transaction. Preserve inconsistent evidence and follow
-[recovery instructions](docs/RECOVERY.md). Audit chains have no external anchor
-and cannot detect complete rewriting or deletion of valid suffixes/all logs.
+[recovery instructions](docs/RECOVERY.md). Audit chains alone cannot detect complete
+rewriting or deletion of valid suffixes/all logs; an external anchor can.
+
+```sh
+looping-box backup --out ~/Backups/ws-2026-12-05.tar.gz        # whole workspace except .env
+looping-box restore ~/Backups/ws-2026-12-05.tar.gz ~/ws-restored   # empty target; verifies, then runs doctor
+looping-box export --out ~/Desktop/evidence.tar.gz              # config, decisions, verifier results, drafts, logs
+looping-box verify ~/Desktop/evidence.tar.gz                    # hashes, chains, and signatures if you hold the key
+looping-box anchor --to ~/notes/looping-box-anchors.txt         # append chain heads somewhere you control
+looping-box anchor --check ~/notes/looping-box-anchors.txt      # fails if any anchored head was rewritten
+```
+
+Bundles are private `.tar.gz` files with a manifest of file hashes and audit-chain
+heads. Backup includes inbox text and reports excluded files such as `.env`,
+the lock, Git metadata, links, and a configured in-workspace signing key.
+Export includes drafts and review evidence, which can contain source excerpts.
+Verify checks the hashes, audit chains, and expected review events. With the
+review key, it also checks active and archived decisions individually.
+Restore verifies and runs doctor in a private staging directory before placing
+the recovered files in the requested destination. It reports unverifiable
+historical decisions and preserves their original bytes. Keep the review key
+separately. File permissions after restore are private.
+An anchor is only as strong as the place it is kept: a file in a git repository you push,
+or a note outside this machine. Retention (archiving old deltas and history) and schema
+migration are not provided yet.
 
 Local verification commands for this candidate:
 
@@ -284,11 +368,3 @@ python3 -m unittest discover -s tests -p 'test_package_acceptance.py'
 Use these commands to check local offline behavior. The review status records
 the acceptance evidence and remaining platform and release work. Publication
 and the license decision are owner actions. [Review status](REVIEW.md) · [Roadmap](ROADMAP.md)
-
-## Owner lab launcher
-
-In the owner's local lab, `./box` is one entry point for three tools: `./box draft ...` runs
-Looping Box from this checkout, `./box build ...` runs the sibling AOP test-first builder in the
-current directory, and `./box crew ...` runs the sibling Ming orchestrator from its own checkout.
-Arguments and exit codes pass through. The siblings are found at `../sssf` and `../ming`, or
-through `AOP_HOME` and `MING_HOME`; other checkouts can ignore this script.

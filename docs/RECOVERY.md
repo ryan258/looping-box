@@ -33,7 +33,9 @@ before deliberate repair or restoration. Diagnostics do not automatically repair
 ```sh
 looping-box review show REVIEW_ID
 looping-box review approve REVIEW_ID --note 'Reviewed for local drafting'
-# Or:
+# Or walk pending reviews one by one in a terminal:
+looping-box review next
+# Or reject:
 looping-box review reject REVIEW_ID --note 'Exclude this source'
 looping-box run
 ```
@@ -110,7 +112,8 @@ their audit log together when restoring a backup.
 or recorded PID does not establish active ownership; doctor probes the lock.
 `stale_lock_seconds` is accepted for config compatibility and cannot steal it.
 The lock and audit logs must each be regular files with a single filesystem
-link. Copy them when making an offline backup.
+link. `looping-box backup` copies the logs and leaves out the lock, which the
+first mutator recreates; `looping-box restore` writes into an empty directory only.
 **Do not unlink or replace the lock file to clear a busy run.** Wait for the owner,
 or deliberately stop that known process; process exit releases its descriptor.
 Retry after ownership is released. Never infer ownership only from a stale PID.
@@ -141,10 +144,12 @@ replay, so it is an explicit recovery choice.
 ## Resource and model failures
 
 `config/super_loop.json` defaults to 20 processable change entries, 65,536 payload
-bytes, and 30 worker seconds. Held entries do not consume the file-count bound;
+bytes, and 120 worker seconds. Held entries do not consume the file-count bound;
 processable entries are counted before latest-path collapse. Payload/runtime
-checks occur after worker return. A runtime block does not undo provider traffic
-or charges. Local worker rollback is bounded; it is not a global transaction.
+checks occur after worker return. Set `model_timeout_seconds` separately if the
+transport needs a different timeout. A completed model result is retained with
+a runtime warning if its artifacts fit the payload limit. A block cannot undo
+provider traffic or charges.
 
 Inspect `.world_state.json`, `cache/supervisor/blocked.json`, and retained deltas/
 context. Adjust the relevant positive bound only when the work is understood,
@@ -154,8 +159,14 @@ Successful recovery clears the active recovery state, while evidence is retained
 
 If a provider fails, successful consumption is not advanced. Correct model
 settings and start a new command; `.env` loads once per root per process. A role
-needs a nonempty API key and model ID. Changing the configured execution-model ID
-invalidates execution work; context-builder/verifier model changes do not; there is no automatic retry/backoff or cost budget.
+needs a model ID and remote endpoints require an API key. Changing the execution
+model, endpoint, input mode, or a selected template can schedule a new draft.
+The report shows the latest completed draft's provider-reported usage when
+available. Retry decisions and spending remain yours.
+
+For a restore, keep the original archive and review key available. Restore
+checks the archive and staged workspace before publishing it to the empty
+destination. A failed check leaves the destination available for a retry.
 
 ## Invalid deltas, audits, and retention
 
@@ -186,6 +197,9 @@ audit event may still need investigation.
 check, the saved ingestion delta remains queued for the next supervisor pass.
 Report/audit inspect all available chain bytes even with `--since`; a text note
 containing `BROKEN` is ordinary log content.
+`looping-box anchor --to FILE` records audit-chain heads outside the workspace
+and `looping-box anchor --check FILE` detects rewrites of anchored events;
+`looping-box export` and `verify` package and check evidence bundles.
 Missing logs mean no activity evidence, not proof of no past activity. Unanchored
 chains cannot prove that valid suffixes or whole logs were never removed.
 

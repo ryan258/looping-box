@@ -11,7 +11,9 @@ and the [current walkthrough](DEMOS.md) for the private 0.2.0 candidate.
 - **Approval makes a source eligible for local drafting.** Actions such as
   sending or deploying happen in the operator's own tools.
 - **The offline draft uses source excerpts.** The default limit is 500 characters
-  per file. Enabled model roles send included data to the configured endpoint.
+  per file. Loopback and opt-in remote model drafting can read up to 12,000
+  screened characters per file, with recognized secret-shaped strings redacted.
+  Enabled model roles send included data to the configured endpoint.
 - **The service ideas are hypotheses.** The project's operating model is a
   private local tool for one operator.
 
@@ -108,7 +110,7 @@ Adding a gate keyword means editing both `config/sops/phase1_ingestion.json` and
 
 ## F. Teaching and demos (65–74)
 
-65. **Workshop: human in the loop.** Run `demo-1.sh`, `demo-2.sh`, `demo-3.sh` live. **[today]**
+65. **Workshop: human in the loop.** Run `demos/demo-1.sh`, `demos/demo-2.sh`, `demos/demo-3.sh` live. **[today]**
 66. **Teach HMAC signing.** Edit a record by hand and watch the gate re-close. **[today]**
 67. **Teach hash chains.** Tamper with a log line, run `review audit`, see `BROKEN at line N`. **[today]**
 68. **Teach prompt injection.** Try spaced letters, homoglyphs, and zero-width characters; then try something that still gets through. **[today]**
@@ -136,7 +138,7 @@ Adding a gate keyword means editing both `config/sops/phase1_ingestion.json` and
 87. **One narrow paid automation.** Wrap a single executor (e.g. `file_move`) for one niche. **[roadmap]**
 88. **Agent-gate audit.** Sell a half-day review of where a client's agents act without a human. The pattern, not the code. **[today]**
 89. **Client sign-off portal.** A shared folder plus the review CLI as a poor-man's approval system. **[today] [you do]**
-90. **Validate first.** Before building any of 75–89, show `demo-2.sh` to three people who run agents and ask what they'd pay to avoid. **[today]**
+90. **Validate first.** Before building any of 75–89, show `demos/demo-2.sh` to three people who run agents and ask what they'd pay to avoid. **[today]**
 
 ## H. For fun (91–98)
 

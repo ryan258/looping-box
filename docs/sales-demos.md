@@ -23,9 +23,9 @@ The Demo 3 script records a fixture approval and shows the CLI success output.
 The manual Demo 3 below shows the interactive prompt.
 
 ```sh
-./demo-1.sh   # Save a draft and show its source
-./demo-2.sh   # Inspect a held source
-./demo-3.sh   # Record a fixture approval for drafting and show the result
+demos/demo-1.sh   # Save a draft and show its source
+demos/demo-2.sh   # Inspect a held source
+demos/demo-3.sh   # Record a fixture approval for drafting and show the result
 ```
 
 For a live, interactive demonstration, install the CLI using the
@@ -129,7 +129,7 @@ the source appeared in the Markdown draft with its review ID. Sending the
 announcement or deploying the release happens separately in my own tools.”
 
 The decision file is in `staging/approvals/` and the review log is in
-`logs/transactions/review.jsonl`. If you use `./demo-3.sh` in a recording,
+`logs/transactions/review.jsonl`. If you use `demos/demo-3.sh` in a recording,
 describe the decision as a scripted fixture approval.
 
 ## Show a saved OpenRouter draft and its record
@@ -183,16 +183,21 @@ reconcile pending entries with the current input.
 The default workflow runs offline. In the example launcher, `--free` enables
 only the drafting role for the first pass. It sends eligible sample excerpts
 and leaves held items in local review. In a separately configured workspace,
-enabled model roles send included data to the configured endpoint. An enabled
-verifier can receive a held excerpt during an approval attempt, after
-deterministic checks and before the decision is recorded. Oversized sources
-have empty excerpts.
+enabled model roles send included data to the configured endpoint: remote
+drafting defaults to screened excerpts (set `MODEL_EXECUTION_INPUT=numbered` to
+opt in to up to 12,000 screened characters per source), while loopback endpoints
+default to numbered input without an API key. Recognized secret-shaped strings
+are redacted before building excerpts or prompts. An enabled verifier can
+receive a `review_required` held excerpt during an approval attempt, after
+deterministic checks and before the decision is recorded; `blocked`-class
+excerpts are never sent to the verifier model. Oversized sources have empty
+excerpts and supply no drafting text to the model.
 
 **What does the review record show?**
 
 The signed decision and review log record the review ID, approver label, and
 note. The name is local attribution. Hash-linked log entries can reveal some
-edits and broken links. The chain has no external anchor.
+edits and broken links. Detecting a full rewrite requires an independently retained anchor.
 
 **Where can I check the exact limits?**
 

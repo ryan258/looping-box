@@ -109,7 +109,7 @@ _Released by approved review REVIEW_ID._
 Deploy the site.
 ```
 
-The draft gives the source path and approval reference. The adjacent `draft.json` preserves the source-context path and digest. The signed decision lives in `staging/approvals/` and review activity appears in `logs/transactions/review.jsonl`. For a scripted walkthrough, the existing `./demo-3.sh` records a fixture decision with the noninteractive option. Label that capture “scripted fixture approval.” [Demo script](../../demo-3.sh) · [Draft renderer](../../src/looping_box/worker.py)
+The draft gives the source path and approval reference. The adjacent `draft.json` preserves the source-context path and digest. The signed decision lives in `staging/approvals/` and review activity appears in `logs/transactions/review.jsonl`. For a scripted walkthrough, the existing `demos/demo-3.sh` records a fixture decision with the noninteractive option. Label that capture “scripted fixture approval.” [Demo script](../../demos/demo-3.sh) · [Draft renderer](../../src/looping_box/worker.py)
 
 ### Optional model-assisted demo
 
@@ -198,7 +198,7 @@ The default runtime works offline and stores draft and review evidence in the wo
 The launcher sends eligible synthetic excerpts to OpenRouter's free router for the initial draft. Pending held excerpts stay out of that request. The draft and call metadata are saved locally. Run `python3.14 demos/examples.py --runs` to review them. A reported zero cost, an unavailable cost, and a run with no provider request appear as distinct results. [Example guide](../50-offline-examples.md#try-a-free-openrouter-draft)
 
 **What does the audit trail prove?**  
-The local records can link a draft to source context and a signed review decision. The hash chain can reveal some changes to the log. Approver names are local attribution, and the chain has no external anchor. For anything beyond that, use the [threat model](../THREAT-MODEL.md).
+The local records can link a draft to source context and a signed review decision. The hash chain can reveal some changes to the log. Approver names are local attribution. An independently retained anchor can detect changes to anchored history. [Threat model](../THREAT-MODEL.md)
 
 **Why use this instead of keeping the notes in a folder?**  
 Keep your original folder. Looping Box adds a repeatable draft pass, a list of files held by your configured terms, and a local trail you can inspect later. Try one folder first and see whether that helps.

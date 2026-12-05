@@ -16,6 +16,33 @@ commands, package data/version, scaffold validation, and operator documentation.
 The new command acceptance fixtures exercise isolated subprocesses and wrapper
 behavior; source presence is not proof of runtime success.
 
+The December 5 corrections focus on Ryan’s own local workflow. Restore stages
+and validates private files before publishing them. Bundles check active and
+archived decisions, anchoring requires valid evidence, remote model drafting
+defaults to excerpts, and per-source drafts can move into history. The pre-fix
+baseline and earlier test counts are recorded in the [December review](docs/PROJECT-REVIEW-2026-12-05.md).
+
+### December 5 focused acceptance
+
+Ryan ran the following command on his MacBook Air against the working tree
+based on `0579a0a`, after refreshing the GitNexus index. The run passed all
+164 tests in 15.570 seconds.
+
+```sh
+PYTHONPATH=src:tests python3 -m unittest -q \
+  test_cli test_model test_supervisor test_supervisor_acceptance \
+  test_freshness_acceptance test_operations_acceptance test_validation_acceptance
+```
+
+The focused run covers the December restore, evidence, drafting, review, and
+runtime changes through source-checkout tests. After restoring forward draft
+publication order (`draft.json` before `draft.md` and per-source drafts) and
+moving the `tests/test_cli.py` main block to the end of the file, the full
+offline suite passed **400 tests in 58.683s, OK (skipped=1)** on Python 3.15.0
+(macOS), with clean `ruff check src tests` output. The current-tree installed
+wheel, full platform matrix, and live model behavior have separate evidence
+requirements.
+
 Previous review items about time-based lock stealing, split hash/text reads,
 missing schema families, and a test-only validator are superseded by those
 changes. They should not remain on a future-feature list. Resource budget checks
@@ -46,7 +73,7 @@ A01–A31 map, installed-wheel helper, isolated fixtures, and required CI matrix
 The original detailed aggregate transcript reported **194 tests, 4 failures,
 6 errors, 1 expected installed-wheel skip**; that failed result remains recorded.
 
-T12 has recorded that failed result in [acceptance-results.md](acceptance-results.md).
+T12 has recorded that failed result in [acceptance-results.md](docs/acceptance-results.md).
 A bounded reopening repairs worker config validation before lock-diagnostic
 mutation and stale validation/freshness fixtures. Subsequent operator results
 passed all three focused repair suites: validation 22, freshness 19, and worker
@@ -83,9 +110,10 @@ limitations; it does not certify the release.
 
 The keyword gate can miss language or over-hold innocent text. Keys are user-scoped
 across workspaces, attribution is not identity, and same-user attackers are outside
-the model. Hash chains lack an external anchor. Oversized files still require
+the model. Hash chains need an independently retained anchor. Oversized files still require
 streamed reads; ingestion count/I/O and disk retention are not globally bounded.
-Only excerpts reach drafts. Runtime checks are post-return and model requests
+Offline drafts use excerpts. Loopback and opt-in remote drafting can use
+bounded, screened source text. Runtime checks are post-return and model requests
 cannot be rolled back. No general multi-file crash transaction, Windows,
 network-filesystem, or distributed support is claimed. See the complete
 [threat model](docs/THREAT-MODEL.md).
