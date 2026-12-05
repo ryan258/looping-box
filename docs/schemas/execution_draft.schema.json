@@ -9,6 +9,12 @@
         ],
         "response_sha256": [
           "model"
+        ],
+        "template": [
+          "template_sha256"
+        ],
+        "template_sha256": [
+          "template"
         ]
       },
       "properties": {
@@ -17,6 +23,12 @@
         },
         "draft": {
           "type": "string"
+        },
+        "invalid_citations": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "matched_routes": {
           "items": {
@@ -32,6 +44,12 @@
         },
         "response_sha256": {
           "$ref": "#/$defs/Hash"
+        },
+        "template": {
+          "$ref": "#/$defs/Path"
+        },
+        "template_sha256": {
+          "$ref": "#/$defs/Hash"
         }
       },
       "required": [
@@ -39,6 +57,33 @@
         "matched_routes",
         "draft"
       ],
+      "type": "object"
+    },
+    "DraftUsage": {
+      "additionalProperties": false,
+      "properties": {
+        "completion_tokens": {
+          "maximum": 1.7976931348623157e+308,
+          "minimum": 0,
+          "type": "number"
+        },
+        "cost": {
+          "maximum": 1.7976931348623157e+308,
+          "minimum": 0,
+          "type": "number"
+        },
+        "prompt_tokens": {
+          "maximum": 1.7976931348623157e+308,
+          "minimum": 0,
+          "type": "number"
+        },
+        "total_tokens": {
+          "maximum": 1.7976931348623157e+308,
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [],
       "type": "object"
     },
     "Hash": {
@@ -85,6 +130,9 @@
     },
     "source_context_sha256": {
       "$ref": "#/$defs/Hash"
+    },
+    "usage": {
+      "$ref": "#/$defs/DraftUsage"
     }
   },
   "required": [

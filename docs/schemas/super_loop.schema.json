@@ -65,6 +65,11 @@
       "maximum": 1.7976931348623157e+308,
       "type": "number"
     },
+    "model_timeout_seconds": {
+      "exclusiveMinimum": 0,
+      "maximum": 1.7976931348623157e+308,
+      "type": "number"
+    },
     "schema": {
       "const": "looping-box.super-loop.config.v1"
     },
@@ -85,7 +90,6 @@
     "max_files_per_cycle",
     "max_payload_bytes",
     "max_worker_runtime_seconds",
-    "stale_lock_seconds",
     "workers",
     "dependencies"
   ],

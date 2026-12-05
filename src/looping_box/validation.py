@@ -3,7 +3,7 @@
 Filesystem containment, source freshness and cryptographic binding are owned by
 subsequent tasks. Path validation here is lexical; historical paths need not exist.
 Schemas are defined here so source and installed runtime do not depend on docs/.
-The identical, self-contained JSON documents are mirrored in docs and templates.
+Self-contained JSON documents are exported to docs/schemas (a test keeps them current).
 """
 from __future__ import annotations
 
@@ -65,6 +65,7 @@ PATH = {"type": "string", "pattern": r"^(?!/)(?![A-Za-z]:)(?!.*\\)(?!.*(?:^|/)\.
 PATH["pattern"] = PATH["pattern"].replace(r"\x00", r"\u0000").replace(r"\x1f", r"\u001f")
 NAT = {"type": "integer", "minimum": 0}
 POSITIVE = {"type": "integer", "minimum": 1}
+DURATION = {"type": "number", "exclusiveMinimum": 0, "maximum": sys.float_info.max}
 BOOL = {"type": "boolean"}
 WORKER = {"type": "string", "enum": WORKERS}
 STATUS = {"type": "string", "enum": STATUSES}
@@ -95,8 +96,13 @@ DEFS: dict[str, dict[str, Any]] = {
                         "excerpt": STRING, "source_delta": ref("Path"), "approved_review": ref("ReviewID"),
                         "source_sop": ref("SourceSop")}, optional=("approved_review", "source_sop")),
     "DraftItem": obj({"relative_path": ref("Path"), "matched_routes": array(STRING), "draft": STRING,
-                      "approved_review": ref("ReviewID"), "model": STRING, "response_sha256": ref("Hash")},
-                     optional=("approved_review", "model", "response_sha256")),
+                      "approved_review": ref("ReviewID"), "model": STRING, "response_sha256": ref("Hash"),
+                      "template": ref("Path"), "template_sha256": ref("Hash"), "invalid_citations": array(STRING)},
+                     optional=("approved_review", "model", "response_sha256", "template", "template_sha256",
+                               "invalid_citations")),
+    "DraftUsage": obj({name: {"type": "number", "minimum": 0, "maximum": sys.float_info.max}
+                       for name in ("prompt_tokens", "completion_tokens", "total_tokens", "cost")},
+                      optional=("prompt_tokens", "completion_tokens", "total_tokens", "cost"), strict=True),
     "Error": obj({"code": NONBLANK, "message": STRING}),
     "WorkerSummary": obj({"status": ref("Status"), "last_run_at": ref("Timestamp"), "last_output": ref("Path")}),
     "Edge": {"oneOf": [obj({"from": {"const": source}, "to": {"const": target}}) for source, target in EDGES]},
@@ -109,7 +115,8 @@ DEFS["Gate"]["if"] = {"properties": {"status": {"const": "clear"}}}
 DEFS["Gate"]["then"] = {"properties": {"payload": {"type": "null"}, "reasons": {"maxItems": 0}}}
 DEFS["BlockedItem"] = obj({**DEFS["ContextItem"]["properties"], "review_reasons": array(STRING, minItems=1),
                            "pending_review_payload": ref("Path")}, optional=("approved_review", "source_sop"))
-DEFS["DraftItem"]["dependentRequired"] = {"model": ["response_sha256"], "response_sha256": ["model"]}
+DEFS["DraftItem"]["dependentRequired"] = {"model": ["response_sha256"], "response_sha256": ["model"],
+                                         "template": ["template_sha256"], "template_sha256": ["template"]}
 
 
 def artifact(marker: str, properties: dict[str, Any], *, optional: tuple[str, ...] = ()) -> dict[str, Any]:
@@ -157,8 +164,9 @@ RAW_SCHEMAS = {
     "worker_state": artifact("worker.state.v1", {
         "worker_id": ref("WorkerID"), "consumed_inputs": array(ref("Path")), "last_run_at": ref("Timestamp"),
         "last_context_sha256": ref("Hash"), "last_model": nullable(STRING), "last_draft_sha256": ref("Hash"),
-        "retired_context_sha256": ref("Hash"),
-    }, optional=("last_run_at", "last_context_sha256", "last_model", "last_draft_sha256", "retired_context_sha256")),
+        "retired_context_sha256": ref("Hash"), "last_templates_sha256": ref("Hash"),
+    }, optional=("last_run_at", "last_context_sha256", "last_model", "last_draft_sha256", "retired_context_sha256",
+                 "last_templates_sha256")),
     "context_package": artifact("worker.context-package.v1", {
         "worker_id": {"const": "context_builder"}, "generated_at": ref("Timestamp"), "status": {"enum": ["complete", "blocked"]},
         "source_deltas": array(ref("Path")), "items": array(ref("ContextItem")), "blocked_inputs": array(ref("BlockedItem")),
@@ -166,14 +174,15 @@ RAW_SCHEMAS = {
     }, optional=("synthesis",)),
     "execution_draft": artifact("execution-draft.v1", {
         "generated_at": ref("Timestamp"), "source_context": ref("Path"), "source_context_sha256": ref("Hash"),
-        "items": array(ref("DraftItem")), "held_for_review": array(ref("Path"))}),
+        "items": array(ref("DraftItem")), "held_for_review": array(ref("Path")), "usage": ref("DraftUsage")},
+        optional=("usage",)),
     "worker_output": artifact("worker.output.v1", {
         "worker_id": ref("WorkerID"), "run_id": STRING, "generated_at": ref("Timestamp"), "status": ref("Status"),
         "inputs": obj({"source_deltas": array(ref("Path"))}), "outputs": obj({"artifacts": array(ref("Path"))}),
-        "errors": array(ref("Error")), "runtime_seconds": {"type": "number", "minimum": 0},
+        "errors": array(ref("Error")), "runtime_seconds": {"type": "number", "minimum": 0}, "model_completed": BOOL,
         "planned_actions": array(obj({"action": {"enum": ["quarantine", "write", "archive"]},
                                       "source": ref("Path"), "destination": ref("Path")}, optional=("source",))),
-    }, optional=("runtime_seconds", "planned_actions")),
+    }, optional=("runtime_seconds", "planned_actions", "model_completed")),
     "world_state": artifact("world-state.v1", {
         "registered_loops": array(STRING), "worker_states": mapping(ref("WorkerSummary"), ref("WorkerID")),
         "observed_deltas": array(ref("Path")), "dirty": BOOL, "dependencies": array(ref("Edge")),
@@ -194,7 +203,8 @@ AUDIT_FIELDS = {
     "phase1.run": {"run_id": DELTA_ID, "changed": NAT, "skipped": NAT, "gate": {"enum": ["clear", "pending_review"]},
                    "review_ids": array(ref("ReviewID")), "released_review_ids": array(ref("ReviewID")), "warnings": array(STRING)},
     "supervisor.run": {"status": ref("Status"), "plan": array(ref("WorkerID")), "source_deltas": array(ref("Path")),
-                       "worker_statuses": mapping(ref("Status"), ref("WorkerID")), "blocked_reason": nullable(STRING)},
+                       "worker_statuses": mapping(ref("Status"), ref("WorkerID")), "blocked_reason": nullable(STRING),
+                       "runtime_warnings": array(ref("Error"))},
     "review.approved": {"review_id": ref("ReviewID"), "approver": NONBLANK, "interactive": BOOL,
                         "note": NONBLANK, "payload_sha256": ref("Hash"), "review_record_sha256": ref("Hash")},
 }
@@ -202,7 +212,7 @@ AUDIT_FIELDS["review.rejected"] = AUDIT_FIELDS["review.approved"]
 RAW_SCHEMAS["audit_event"] = artifact("audit-event.v1", {**AUDIT_COMMON, "event": {"enum": list(AUDIT_FIELDS)}})
 RAW_SCHEMAS["audit_event"]["allOf"] = [
     {"if": {"properties": {"event": {"const": event}}},
-     "then": obj(fields, optional=("review_record_sha256",))}
+     "then": obj(fields, optional=("review_record_sha256", "runtime_warnings"))}
     for event, fields in AUDIT_FIELDS.items()
 ]
 CONFIG_SCHEMAS = {
@@ -217,10 +227,10 @@ CONFIG_SCHEMAS = {
         "classes": obj({name: array(NONBLANK, uniqueItems=True) for name in CLASSES}, optional=tuple(CLASSES), strict=True)}, strict=True),
     "super_loop": obj({"schema": {"const": "looping-box.super-loop.config.v1"},
         "max_files_per_cycle": POSITIVE, "max_payload_bytes": POSITIVE,
-        "max_worker_runtime_seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": sys.float_info.max}, "stale_lock_seconds": POSITIVE,
+        "max_worker_runtime_seconds": DURATION, "model_timeout_seconds": DURATION, "stale_lock_seconds": POSITIVE,
         "workers": array(ref("WorkerID"), uniqueItems=True),
         "dependencies": array({"oneOf": [obj({"from": {"const": a}, "to": {"const": b}}, strict=True) for a, b in EDGES]}, uniqueItems=True),
-    }, strict=True),
+    }, optional=("stale_lock_seconds", "model_timeout_seconds"), strict=True),
 }
 RAW_SCHEMAS.update(CONFIG_SCHEMAS)
 

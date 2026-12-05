@@ -1,0 +1,85 @@
+{
+  "name": "Phase 1 Local Ingestion (notes profile)",
+  "allowed_extensions": [
+    ".md",
+    ".txt",
+    ".json"
+  ],
+  "routes": [
+    {
+      "label": "meeting_notes",
+      "keywords": [
+        "meeting",
+        "standup",
+        "stand-up",
+        "retro",
+        "minutes",
+        "attendees",
+        "agenda"
+      ]
+    },
+    {
+      "label": "documentation",
+      "keywords": [
+        "docs",
+        "documentation",
+        "readme",
+        "adr",
+        "decision"
+      ]
+    },
+    {
+      "label": "task_backlog",
+      "keywords": [
+        "todo",
+        "task",
+        "backlog",
+        "next step",
+        "action item"
+      ]
+    },
+    {
+      "label": "context_package",
+      "keywords": [
+        "context",
+        "summary",
+        "brief",
+        "notes",
+        "requirements"
+      ]
+    }
+  ],
+  "boundary_gate": {
+    "requires_review_keywords": [
+      "rm -rf",
+      "rm -fr",
+      "rm -r",
+      "sudo",
+      "chmod 777",
+      "| sh",
+      "| bash",
+      "run script",
+      "drop table",
+      "drop database",
+      "truncate table",
+      "git reset --hard",
+      "terraform apply",
+      "kubectl apply",
+      "wire transfer",
+      "transfer funds",
+      "bank transfer",
+      "credential",
+      "password",
+      "api key",
+      "apikey",
+      "private key",
+      "access token",
+      "auth token",
+      "bearer",
+      "ssh key"
+    ],
+    "notification_message": "Boundary gate review required before outward action."
+  },
+  "max_excerpt_chars": 500,
+  "max_file_bytes": 1000000
+}

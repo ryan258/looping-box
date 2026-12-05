@@ -115,6 +115,9 @@
           ],
           "type": "object"
         },
+        "model_completed": {
+          "type": "boolean"
+        },
         "outputs": {
           "additionalProperties": true,
           "properties": {

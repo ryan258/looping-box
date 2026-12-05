@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "looping-box"
-version = "0.2.0"
+dynamic = ["version"]
 description = "Local drafting CLI that turns text files into traceable drafts and holds recognized wording for review."
 readme = "README.md"
 requires-python = ">=3.9,<3.16"
@@ -25,11 +25,14 @@ looping-box-worker = "looping_box.worker:main"
 looping-box-supervisor = "looping_box.supervisor:main"
 looping-box-review = "looping_box.review:main"
 
+[tool.setuptools.dynamic]
+version = {attr = "looping_box.__version__"}
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-looping_box = ["templates/*", "templates/sops/*", "templates/schemas/*.json"]
+looping_box = ["templates/*", "templates/sops/*", "templates/profiles/*/*", "templates/drafts/*"]
 
 [tool.ruff]
 line-length = 110

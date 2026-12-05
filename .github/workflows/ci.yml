@@ -30,9 +30,9 @@ jobs:
           package_root="$(mktemp -d)"
           python -m venv "$package_root/venv"
           "$package_root/venv/bin/python" -m pip wheel --no-deps --wheel-dir "$package_root/dist" .
-          "$package_root/venv/bin/python" -m pip install --no-deps "$package_root/dist/looping_box-0.2.0-py3-none-any.whl"
+          "$package_root/venv/bin/python" -m pip install --no-deps "$package_root"/dist/looping_box-*.whl
           echo "LOOPING_BOX_TEST_CLI=$package_root/venv/bin/looping-box" >> "$GITHUB_ENV"
-          shasum -a 256 "$package_root/dist/looping_box-0.2.0-py3-none-any.whl"
+          shasum -a 256 "$package_root"/dist/looping_box-*.whl
       - name: Actual installed-wheel acceptance outside checkout
         run: python -m unittest discover -s tests -p 'test_package_acceptance.py'
   lint:

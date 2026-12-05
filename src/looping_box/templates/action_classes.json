@@ -61,7 +61,8 @@
       "auth token",
       "bearer",
       "ssh key",
-      "apikey"
+      "apikey",
+      "secret_pattern"
     ],
     "forbidden": []
   }

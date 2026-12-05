@@ -50,6 +50,9 @@
     "last_run_at": {
       "$ref": "#/$defs/Timestamp"
     },
+    "last_templates_sha256": {
+      "$ref": "#/$defs/Hash"
+    },
     "retired_context_sha256": {
       "$ref": "#/$defs/Hash"
     },
