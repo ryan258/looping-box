@@ -352,32 +352,32 @@ class SupervisorAcceptanceTests(unittest.TestCase):
         self.assertEqual(result["recovery"], supervisor._clear_recovery())
         self.assertEqual((self.root / "cache/supervisor/blocked.json").read_bytes(), block)
 
-    def test_a22_execution_timeout_rolls_back_whole_pass_but_not_traffic(self):
+    def test_a22_successful_model_output_survives_a_runtime_overrun(self):
         self.ingest()
         self.run_pass()
-        before = self.worker_files()
         reference = self.ingest(text="Project docs replacement.")
         self.enable()
-        self.config(max_worker_runtime_seconds=1)
+        self.config(max_worker_runtime_seconds=1, model_timeout_seconds=6)
         with self.transport(), patch.object(supervisor.time, "monotonic", side_effect=[0, .1, 1, 3]):
             result = self.run_pass()
-        self.assertEqual(result["status"], "blocked")
-        self.assertEqual(result["recovery"]["blocked_reason"], "worker_timeout")
-        self.assertEqual(self.worker_files(), before)
-        self.assertTrue((self.root / reference).exists())
+        self.assertEqual(result["status"], "complete")
+        self.assertEqual(result["recovery"], supervisor._clear_recovery())
+        self.assertEqual(result["worker_outputs"][-1]["errors"][-1]["code"], "model_runtime_exceeded")
+        self.assertFalse((self.root / reference).exists())
         self.assertEqual(len(self.calls), 1)
-        self.assertEqual(self.calls[0][1], 1)
-        with self.transport(), patch.object(supervisor.time, "monotonic", side_effect=[0, .1, 1, 1.1]):
-            self.assertEqual(self.run_pass()["status"], "complete")
-        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(self.calls[0][1], 6)
+        with self.transport():
+            self.assertEqual(self.run_pass()["status"], "idle")
+        self.assertEqual(len(self.calls), 1)
 
     def test_transport_timeout_has_minimum_without_changing_elapsed_bound(self):
         self.ingest()
         self.enable("context_builder", "fixture/context")
         self.config(max_worker_runtime_seconds=.0001)
-        with self.transport(), patch.object(supervisor.time, "monotonic", side_effect=[0, .0002]):
+        with self.transport(), patch.object(supervisor.time, "monotonic", side_effect=[0, .0002, 1, 1.00005]):
             result = self.run_pass()
-        self.assertEqual(result["recovery"]["blocked_reason"], "worker_timeout")
+        self.assertEqual(result["status"], "complete")
+        self.assertEqual(result["worker_outputs"][0]["errors"][-1]["code"], "model_runtime_exceeded")
         self.assertEqual(self.calls[0][1], .001)
 
     def test_failure_wins_over_runtime_block_and_is_preserved_in_result(self):

@@ -107,7 +107,7 @@ class ContractTests(unittest.TestCase):
     def test_every_row_and_mirrored_resource(self):
         samples = fixtures()
         self.assertEqual(set(samples), set(SCHEMAS))
-        for directory in (ROOT / "docs/schemas", ROOT / "src/looping_box/templates/schemas"):
+        for directory in (ROOT / "docs/schemas",):
             self.assertEqual({p.name for p in directory.glob("*.json")}, {name + ".schema.json" for name in SCHEMAS})
             for kind, sample in samples.items():
                 with self.subTest(directory=directory, kind=kind):

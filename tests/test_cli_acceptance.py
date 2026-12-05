@@ -208,9 +208,9 @@ class CommandAcceptanceTests(unittest.TestCase):
                    MODEL_CONTEXT_BUILDER="fixture/context", MODEL_EXECUTION_ENGINE="fixture/draft",
                    MODEL_VERIFIER="fixture/review", LOOPING_BOX_TEST_NETWORK_MARKER=str(marker))
 
-        one = self.invoke(executable=ROOT / "demo-1.sh", env=env).stdout
-        two = self.invoke(executable=ROOT / "demo-2.sh", env=env).stdout
-        three = self.invoke(executable=ROOT / "demo-3.sh", env=env).stdout
+        one = self.invoke(executable=ROOT / "demos/demo-1.sh", env=env).stdout
+        two = self.invoke(executable=ROOT / "demos/demo-2.sh", env=env).stdout
+        three = self.invoke(executable=ROOT / "demos/demo-3.sh", env=env).stdout
         self.assertIn("status: complete", one)
         self.assertIn("review_required staging/reviews/", two)
         self.assertIn("status: blocked", two)
@@ -342,23 +342,19 @@ class CommandAcceptanceTests(unittest.TestCase):
 
     def test_package_metadata_template_parity_and_resources_without_source_directory(self):
         metadata = (ROOT / "pyproject.toml").read_text()
-        self.assertIn('version = "0.2.0"', metadata)
+        self.assertIn('version = {attr = "looping_box.__version__"}', metadata)
+        self.assertIn('__version__ = "0.2.0"', (ROOT / "src/looping_box/__init__.py").read_text())
         self.assertIn('requires-python = ">=3.9,<3.16"', metadata)
-        self.assertIn('"templates/schemas/*.json"', metadata)
+        self.assertNotIn("templates/schemas", metadata)
         self.assertEqual((ROOT / ".env.example").read_bytes(),
                          (ROOT / "src/looping_box/templates/env.example").read_bytes())
         for line in (ROOT / ".env.example").read_text().splitlines():
             if line.startswith(("MODEL_", "OPENROUTER_API_KEY=")):
                 self.assertEqual(line.split("=", 1)[1], "")
-        schemas = sorted((ROOT / "docs/schemas").glob("*.json"))
-        self.assertTrue(schemas)
-        for schema in schemas:
-            self.assertEqual(schema.read_bytes(),
-                             (ROOT / "src/looping_box/templates/schemas" / schema.name).read_bytes())
         # Stage exactly the declared data patterns alongside package Python files.
         archive = self.base / "package.zip"
         package = ROOT / "src/looping_box"
-        patterns = ["*.py", "templates/*", "templates/sops/*", "templates/schemas/*.json"]
+        patterns = ["*.py", "templates/*", "templates/sops/*", "templates/profiles/*/*", "templates/drafts/*"]
         with zipfile.ZipFile(archive, "w") as bundle:
             for path in sorted({p for pattern in patterns for p in package.glob(pattern) if p.is_file()}):
                 bundle.write(path, "looping_box/" + path.relative_to(package).as_posix())

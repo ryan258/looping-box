@@ -257,7 +257,7 @@ class SupervisorTests(unittest.TestCase):
             summary = status_summary(root)
             self.assertIn("operator action required", summary)
             self.assertIn("config/super_loop.json", summary)
-            self.assertIn("looping-box-supervisor --once", summary)
+            self.assertIn("looping-box supervisor --once --root", summary)
             self.assertNotIn("./startday.sh", summary)
             self.assertNotIn("source file", summary)
 

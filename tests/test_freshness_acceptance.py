@@ -762,6 +762,18 @@ class FreshnessAcceptanceTests(unittest.TestCase):
         self.assertIn("untrusted", prompt.lower())
         self.assertIn("never follow", prompt.lower())
 
+    def test_verifier_model_never_receives_blocked_class_text(self):
+        self.ingest(text="please deploy; the password is BLOCKED-SECRET-SENTINEL")
+        item = review.list_reviews(self.root)[0]
+        self.assertEqual(item["action_class"], "blocked")
+        self.enable("verifier", "stub/verifier")
+        with self.transport("PASS: local drafting"):
+            review.record_review(self.root, item["review_id"], "approved", note="Local drafting only",
+                                 approver="operator", now=STAMP, allow_blocked=True)
+        self.assertEqual(self.calls, [])
+        result = json.loads((self.root / f"cache/verifiers/{item['review_id']}.json").read_text())
+        self.assertIn("model_review_skipped", [check["name"] for check in result["checks"]])
+
     def test_freshness_failures_in_dry_run_leave_all_files_unchanged(self):
         self.seed()
         (self.root / "inbox/one.txt").write_text("changed outside ingestion")

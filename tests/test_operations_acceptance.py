@@ -368,12 +368,12 @@ class OperationsAcceptanceTests(unittest.TestCase):
         value = json.loads(sop.read_text()); value["boundary_gate"]["requires_review_keywords"] = []
         sop.write_text(json.dumps(value))
         env = self.root / ".env"
-        env.write_text('OPENROUTER_API_KEY=fixture-secret\nMODEL_EXECUTION_ENGINE=fixture/model\nOPENROUTER_BASE_URL=http://localhost:1234/v1\nLOOPING_BOX_REVIEW_KEY=ignored\n')
+        env.write_text('OPENROUTER_API_KEY=fixture-secret\nMODEL_EXECUTION_ENGINE=fixture/model\nOPENROUTER_BASE_URL=http://provider.example.test:1234/v1\nLOOPING_BOX_REVIEW_KEY=ignored\n')
         env.chmod(0o644)
         before, process = self.snapshot(), dict(os.environ)
         code, text = self.command("doctor")
         self.assertEqual(code, 0)
-        for fragment in ("no gate keywords", "not HTTPS", "group/other permissions", "execution_engine", "stale_lock_seconds is deprecated"):
+        for fragment in ("no gate keywords", "not HTTPS", "group/other permissions", "execution_engine"):
             self.assertIn(fragment, text)
         self.assertNotIn("fixture-secret", text)
         self.assertEqual(self.snapshot(), before)
@@ -385,6 +385,7 @@ class OperationsAcceptanceTests(unittest.TestCase):
     def test_doctor_validates_same_endpoint_forms_as_transport(self):
         for endpoint, expected in (
             ("HTTPS://example.invalid/api/v1", 0),
+            ("http://127.0.0.1:11434/v1", 0),  # local model: no HTTPS warning
             ("https://example.invalid/v1?option=1", 1),
             ("https://example.invalid/v1#fragment", 1),
             ("https://operator:password@example.invalid/v1", 1),
@@ -393,6 +394,9 @@ class OperationsAcceptanceTests(unittest.TestCase):
                 code, text = self.command("doctor")
                 self.assertEqual(code, expected)
                 self.assertNotIn("operator:password", text)
+                if endpoint.startswith("http://127.0.0.1"):
+                    self.assertIn("local HTTP model endpoint", text)
+                    self.assertNotIn("not HTTPS", text)
 
     def test_a27_invalid_endpoint_and_required_artifacts_fail(self):
         for value in ("file:///tmp/private", "https://host:bad/v1", "https://"):
