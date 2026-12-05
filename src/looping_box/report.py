@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any
 
 from ._util import audit_log_paths, default_root, inspect_audit_log, missing_review_audit_events, resolve_under_root, utc_now
+from .paths import read_validated_snapshot
+from .phase1 import _committed_execution_draft
 from .review import list_reviews
 from .validation import ValidationError, validate_data
 
@@ -134,6 +136,22 @@ def report_result(root: Path | str, *, since: str = "") -> ReportResult:
     audit_failed = bool(errors or missing_review_events or any(log.broken_at is not None for log in logs.values()))
     if audit_failed:
         lines.append("Next: preserve and inspect/restore audit evidence; do not rewrite history to clear the warning.")
+    runtime_warnings = [warning for event in supervisor for warning in event.get("runtime_warnings", [])]
+    if runtime_warnings:
+        lines += ["", f"Completed model calls over the worker-runtime budget in this period: {len(runtime_warnings)}."]
+    try:
+        draft_dir = resolve_under_root(root_path, "cache/workers/execution_engine")
+        path = draft_dir / "draft.json"
+        if path.exists():
+            draft, raw = read_validated_snapshot(path, "execution_draft")
+            usage = draft.get("usage")
+            if usage and draft["generated_at"] >= since and _committed_execution_draft(draft_dir, draft, raw):
+                pairs = ", ".join(f"{name}={value}" for name, value in sorted(usage.items()))
+                lines += ["", "## Latest draft model usage", "",
+                          f"- {draft['generated_at']}: {pairs}",
+                          "- Numbers are provider-reported for this draft batch."]
+    except (OSError, ValueError) as exc:
+        lines += ["", "Latest draft usage unavailable: " + _cell(exc)]
     return ReportResult("\n".join(lines) + "\n", audit_failed or pending_error is not None)
 
 

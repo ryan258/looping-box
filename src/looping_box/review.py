@@ -76,6 +76,7 @@ def list_reviews(root: Path | str) -> list[dict[str, Any]]:
                 "status": "pending",
                 "action_class": payload.get("action_class", "review_required"),
                 "risk_reasons": list(payload.get("risk_reasons", [])),
+                "source": payload["source_items"][0]["relative_path"],
                 "unverifiable_decision": unverifiable,
             }
         )
@@ -297,6 +298,11 @@ def _model_review_check(root: Path, payload: dict[str, Any]) -> dict[str, str] |
     """
     if not model.is_enabled("verifier", root=root):
         return None
+    if classify_reasons(root, payload.get("risk_reasons", [])) == "blocked":
+        # Blocked items were held for credential/secret/production wording: the
+        # text most likely to hold a real secret. Never disclose it to a provider.
+        return _check("model_review_skipped", True,
+                      "blocked-class excerpts are not sent to the configured verifier model")
     reasons = ", ".join(payload.get("risk_reasons", [])) or "unspecified"
     excerpts = "\n".join(item.get("excerpt", "") for item in payload.get("source_items", []))
     # The excerpt is untrusted source text and may contain prompt injection.
@@ -408,7 +414,9 @@ def main() -> int:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    subparsers.add_parser("list", help="List pending reviews.")
+    list_parser = subparsers.add_parser("list", help="List pending reviews.")
+    list_parser.add_argument("--json", action="store_true", help="Print the pending list as JSON.")
+    subparsers.add_parser("next", help="Walk pending reviews one by one in a terminal (a/r/s/q).")
     subparsers.add_parser("key", help="Show where the signing key comes from and whether it is usable.")
     subparsers.add_parser("audit", help="Check audit chains and expected review events.")
     show_parser = subparsers.add_parser("show", help="Show one review payload.")
@@ -435,10 +443,15 @@ def main() -> int:
         print(f"error: invalid_root: {args.root}: {exc}", file=sys.stderr)
         return 1
     try:
+        if args.command == "list" and args.json:
+            print(json.dumps(list_reviews(args.root), indent=2))
+            return 0
         if args.command == "list":
             for review in list_reviews(args.root):
                 flag = " (decision record present but unverifiable: see `key`)" if review["unverifiable_decision"] else ""
-                print(f"{review['review_id']} {review['action_class']} {review['path']}{flag}")
+                reasons = ",".join(review["risk_reasons"]) or "none"
+                print(f"{review['review_id']} {review['action_class']} {review['path']} "
+                      f"source={review['source']} reasons={reasons}{flag}")
             return 0
         if args.command == "key":
             print(_key_status())
@@ -467,6 +480,8 @@ def main() -> int:
         print(f"error: review_error: {exc}", file=sys.stderr)
         return 1
 
+    if args.command == "next":
+        return _review_next(args.root, approval_scope)
     interactive = sys.stdin.isatty()
     expected_payload_sha256 = None
     if args.command == "approve":
@@ -518,12 +533,93 @@ def main() -> int:
         return 1
     print(f"{record['decision']}: {record['review_id']}")
     if args.command == "approve":
-        root_arg = shlex.quote(str(args.root))
-        print("Item approved for local drafting. With default ingestion settings, run this next.")
+        _print_review_resume(args.root, include_custom=True, approved=True)
+    return 0
+
+
+def _print_review_resume(
+    root: Path, *, custom: bool = False, include_custom: bool = False, approved: bool = False,
+) -> None:
+    root_arg = shlex.quote(str(root))
+    if not custom:
+        if approved:
+            print("Item approved for local drafting. With default ingestion settings, run this next.")
         print(f"looping-box run --root {root_arg}")
+    if custom or include_custom:
         print("For custom Phase 1 ingestion, repeat your input, SOP, and state settings and omit --delta-dir.")
         print(f"Then run\nlooping-box supervisor --once --root {root_arg}")
-    return 0
+
+
+def _ask(prompt: str) -> str | None:
+    try:
+        return input(prompt).strip()
+    except EOFError:
+        return None
+
+
+def _review_next(root: Path, approval_scope: str) -> int:
+    """Terminal walkthrough of the pending queue. Every decision goes through record_review."""
+    if not sys.stdin.isatty():
+        print("declined: review next needs an interactive terminal; use approve/reject instead", file=sys.stderr)
+        return 1
+    try:
+        pending = list_reviews(root)
+    except (ValueError, OSError) as exc:
+        print(f"error: review_error: {exc}", file=sys.stderr)
+        return 1
+    if not pending:
+        print("No pending reviews.")
+        return 0
+    failed = False
+    changed = False
+    custom = False
+    for number, item in enumerate(pending, 1):
+        try:
+            snapshot = _find_review(root, item["review_id"])
+        except (ValueError, OSError) as exc:
+            print(f"declined: review_error: {exc}", file=sys.stderr)
+            failed = True
+            continue
+        payload = snapshot.payload
+        source = payload["source_items"][0]
+        action_class = classify_reasons(root, payload["risk_reasons"])
+        excerpt = source["excerpt"]
+        print(f"\n[{number}/{len(pending)}] {item['review_id']} {action_class} source={source['relative_path']}")
+        print(f"reasons: {', '.join(payload['risk_reasons']) or 'none'}")
+        print("\n".join(f"  | {line}" for line in excerpt.splitlines()[:12]) or "  (no excerpt)")
+        choice = _ask("[a]pprove [r]eject [s]kip [q]uit: ")
+        if choice is None or choice.lower() == "q":
+            break
+        choice = choice.lower()
+        if choice not in {"a", "r"}:
+            continue
+        decision = "approved" if choice == "a" else "rejected"
+        if decision == "approved":
+            if action_class == "forbidden":
+                print("forbidden items cannot be approved; skipped.")
+                continue
+            print(approval_scope)
+            if action_class == "blocked" and _ask("Blocked item. Type 'override' to approve: ") != "override":
+                print("not confirmed; skipped.")
+                continue
+        default_note = "Reviewed for local drafting" if decision == "approved" else "Not for drafting"
+        note = _ask(f"Note [{default_note}]: ")
+        if note is None:
+            break
+        try:
+            record = record_review(root, item["review_id"], decision, note=note or default_note, interactive=True,
+                                   allow_blocked=decision == "approved" and action_class == "blocked",
+                                   expected_payload_sha256=snapshot.sha256)
+        except (ReviewDecisionIncomplete, ValueError, RuntimeError, OSError) as exc:
+            print(f"declined: review_error: {exc}", file=sys.stderr)
+            failed = True
+            continue
+        print(f"{record['decision']}: {record['review_id']}")
+        changed = True
+        custom = custom or ("source_sop" in payload or not source["relative_path"].startswith("inbox/"))
+    if changed:
+        _print_review_resume(root, custom=custom, include_custom=not custom)
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
