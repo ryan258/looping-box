@@ -22,6 +22,10 @@ TEMPLATES = {
     "drafts/meeting_notes.md": "config/drafts/meeting_notes.md",
     "drafts/task_backlog.md": "config/drafts/task_backlog.md",
     "drafts/documentation.md": "config/drafts/documentation.md",
+    "drafts/proposal.md": "config/drafts/proposal.md",
+    "drafts/follow_up.md": "config/drafts/follow_up.md",
+    "drafts/case_study.md": "config/drafts/case_study.md",
+    "drafts/clinic_follow_up.md": "config/drafts/clinic_follow_up.md",
     "env.example": ".env.example",
     "gitignore": ".gitignore",
 }
@@ -53,6 +57,8 @@ def template_text(name: str) -> str:
 PROFILES = {
     "default": {},
     "notes": {"sops/phase1_ingestion.json": "profiles/notes/phase1_ingestion.json"},
+    # ponytail: deals = notes gate + proposal/follow-up routes first, for client call notes.
+    "deals": {"sops/phase1_ingestion.json": "profiles/deals/phase1_ingestion.json"},
 }
 
 
@@ -116,7 +122,8 @@ def main() -> int:
     parser.add_argument(
         "--profile", choices=sorted(PROFILES), default="default",
         help="Gate profile: default holds outward-action words; notes holds only commands, "
-             "money-movement phrases, credentials and detected secrets. Existing files are kept.",
+             "money-movement phrases, credentials and detected secrets; deals uses the notes gate and drafts proposals and "
+             "follow-ups from client call notes. Existing files are kept.",
     )
     args = parser.parse_args()
     try:

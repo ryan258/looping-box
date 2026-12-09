@@ -12,7 +12,7 @@ from ._util import default_root
 
 USAGE = """usage: looping-box <command> [args]
 
-  init [DIR] [--profile notes]  create a workspace with default config (never overwrites);
+  init [DIR] [--profile notes|deals]  create a workspace with default config (never overwrites);
                         the notes profile holds fewer everyday words
   run [--root R]        ingest the inbox, then one supervisor pass (what ./startday.sh does)
   status                supervisor status, including live pending reviews
