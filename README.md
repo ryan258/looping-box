@@ -106,7 +106,7 @@ and `looping-box-review` entry points remain supported.
 
 | Command | Purpose |
 |---|---|
-| `init [DIR] [--profile notes]` | Create missing scaffold; keep existing files |
+| `init [DIR] [--profile notes\|deals]` | Create missing scaffold; keep existing files |
 | `run [--root R]` | Default ingestion followed by one supervisor pass |
 | `status [--root R]` | Inspect saved recovery and live review evidence |
 | `phase1 [--root R]` | Ingest only; accepts contained custom paths |
@@ -202,7 +202,9 @@ The source file itself is untouched. These are shape checks, not a secret scanne
 The default term list is strict and holds everyday words such as "pay", "merge",
 and "production". For a notes inbox, `looping-box init DIR --profile notes`
 writes a narrower list (destructive shell, piped installs, money transfers,
-credentials). Check a change before relying on it: `gate explain FILE` shows why
+credentials); `--profile deals` uses the same narrower gate and adds routes for
+client call notes (`clinic_follow_up`, `case_study`, `proposal`, `follow_up`).
+Check a change before relying on it: `gate explain FILE` shows why
 one file would hold, and `gate eval DIR` counts misses and false alarms over your
 own supported samples. Both `hold/` and `pass/` need samples. Empty worker/edge
 lists disable routing and leave eligible work blocked.
@@ -300,7 +302,8 @@ to use excerpts with either endpoint. Numbered input uses up to 12,000
 characters per source plus a truncation marker, with recognized secrets redacted
 and the ingested hash checked. Oversized sources are never sent for drafting. The first matched route with a
 `config/drafts/<route>.md` template sets the draft's format; route order in the SOP decides.
-`init` ships templates for `meeting_notes` (a route in the notes profile), `task_backlog`,
+`init` ships templates for `meeting_notes` (a route in the notes profile), `clinic_follow_up`, `case_study`, `proposal`, and `follow_up`
+(routes in the deals profile, which uses the notes gate so prices and budgets do not hold), `task_backlog`,
 `documentation`, and `context_package`. Drafts cite lines as `[L3]` or `[L3-L7]`; citations of
 lines the model was not shown are listed as `invalid_citations` and kept visible. Provider-reported
 usage (tokens, cost) is recorded in `draft.json` and `draft.md`. The report shows
