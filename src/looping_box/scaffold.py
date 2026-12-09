@@ -26,6 +26,7 @@ TEMPLATES = {
     "drafts/follow_up.md": "config/drafts/follow_up.md",
     "drafts/case_study.md": "config/drafts/case_study.md",
     "drafts/clinic_follow_up.md": "config/drafts/clinic_follow_up.md",
+    "drafts/fix_follow_up.md": "config/drafts/fix_follow_up.md",
     "env.example": ".env.example",
     "gitignore": ".gitignore",
 }

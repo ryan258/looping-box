@@ -7,6 +7,18 @@
   ],
   "routes": [
     {
+      "label": "fix_follow_up",
+      "keywords": [
+        "help desk",
+        "one-hour fix",
+        "text-back",
+        "review request",
+        "canned answer",
+        "listing tune-up",
+        "money check"
+      ]
+    },
+    {
       "label": "clinic_follow_up",
       "keywords": [
         "clinic",

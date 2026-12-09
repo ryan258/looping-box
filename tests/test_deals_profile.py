@@ -14,6 +14,7 @@ CALL = ("Discovery call with Dana (fictional landscaping crew).\n"
 DONE = ("Delivered the intake form to Priya (fictional bakery). Before and after: orders typed twice, now once.\n"
         "Testimonial: \"Mornings are calm again.\" Next: propose routing as a follow-on.\n")
 CLINIC = "Clinic with L. (booking app). Buyer: studio owners. Next step: ask three owners about no-shows by Dec 22.\n"
+FIX = "Help desk: one-hour fix with W. (fictional lawn crew). Set up a missed-call text-back; he was losing about two jobs a week. Check in Dec 22.\n"
 QUIET = "Marcus went quiet after the phase one offer. Plan a follow up next week.\n"
 
 
@@ -28,6 +29,7 @@ class DealsProfileTests(_IsolatedCliTest):
             (root / "inbox/marcus.md").write_text(QUIET)
             (root / "inbox/priya-done.md").write_text(DONE)
             (root / "inbox/l-clinic.md").write_text(CLINIC)
+            (root / "inbox/w-fix.md").write_text(FIX)
             self.assertEqual(_run("run", "--root", str(root))[0], 0)
             code, out = _run("review", "--root", str(root), "list", "--json")
             self.assertEqual((code, json.loads(out)), (0, []))  # prices and budgets are not outward actions
@@ -37,4 +39,6 @@ class DealsProfileTests(_IsolatedCliTest):
             self.assertEqual(routes["inbox/marcus.md"][0], "follow_up")
             self.assertEqual(routes["inbox/priya-done.md"][0], "case_study")
             self.assertEqual(routes["inbox/l-clinic.md"][0], "clinic_follow_up")
+            self.assertEqual(routes["inbox/w-fix.md"][0], "fix_follow_up")
+            self.assertIn("## Clinic log line", (root / "config/drafts/fix_follow_up.md").read_text())
             self.assertIn("[ASK FOR QUOTE]", (root / "config/drafts/case_study.md").read_text())
