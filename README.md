@@ -203,7 +203,7 @@ The default term list is strict and holds everyday words such as "pay", "merge",
 and "production". For a notes inbox, `looping-box init DIR --profile notes`
 writes a narrower list (destructive shell, piped installs, money transfers,
 credentials); `--profile deals` uses the same narrower gate and adds routes for
-client call notes (`clinic_follow_up`, `case_study`, `proposal`, `follow_up`).
+client call notes (`fix_follow_up`, `clinic_follow_up`, `case_study`, `proposal`, `follow_up`).
 Check a change before relying on it: `gate explain FILE` shows why
 one file would hold, and `gate eval DIR` counts misses and false alarms over your
 own supported samples. Both `hold/` and `pass/` need samples. Empty worker/edge
@@ -302,7 +302,7 @@ to use excerpts with either endpoint. Numbered input uses up to 12,000
 characters per source plus a truncation marker, with recognized secrets redacted
 and the ingested hash checked. Oversized sources are never sent for drafting. The first matched route with a
 `config/drafts/<route>.md` template sets the draft's format; route order in the SOP decides.
-`init` ships templates for `meeting_notes` (a route in the notes profile), `clinic_follow_up`, `case_study`, `proposal`, and `follow_up`
+`init` ships templates for `meeting_notes` (a route in the notes profile), `fix_follow_up` (help-desk notes that say "help desk" or "one-hour fix"), `clinic_follow_up`, `case_study`, `proposal`, and `follow_up`
 (routes in the deals profile, which uses the notes gate so prices and budgets do not hold), `task_backlog`,
 `documentation`, and `context_package`. Drafts cite lines as `[L3]` or `[L3-L7]`; citations of
 lines the model was not shown are listed as `invalid_citations` and kept visible. Provider-reported
