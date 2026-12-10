@@ -1,3 +1,18 @@
+# Looping Box — agent notes
+
+Local, stdlib-only Python loop: `inbox/` → phase1 (hash-dedup, keyword gate) → supervisor →
+`context_builder` → `execution_engine`; risky inputs are held for human review. Offline by default.
+
+- Test: `python3 -m unittest discover -s tests` (offline; never needs `.env`). Lint: `ruff check src tests`.
+- Layout and guarantees: `README.md`. Recovery: `docs/RECOVERY.md`. Trust model: `docs/THREAT-MODEL.md`.
+- Default config for new workspaces lives in `src/looping_box/templates/` (source of truth for
+  `looping-box init`); this repo's `config/` must stay identical to it (a test enforces it).
+- Never read or print `.env`. Tests set `LOOPING_BOX_REVIEW_KEY`; never write to `~/.config`.
+- The gate is a keyword tripwire, not a guarantee; do not describe it as one. New gate keyword =
+  add it to `config/sops/phase1_ingestion.json` AND `config/action_classes.json` (a test enforces it).
+- Approvals are a human act: do not run `looping-box-review approve` on the user's behalf.
+- `CLAUDE.md` only imports this file. Reindex with `node .gitnexus/run.cjs analyze --index-only`: a plain `analyze` writes the GitNexus block back into `CLAUDE.md`.
+
 ## Source change checks
 
 Trace affected imports, callers, routes, templates, and focused tests with native repository searches and source reads before editing. Keep unresolved references explicit and follow Ryan's current verification instructions. Staging, commits, pushes, deployment, and publication require his explicit delegation of that action.
