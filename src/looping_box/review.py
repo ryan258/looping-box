@@ -27,6 +27,7 @@ from ._util import (
     read_review_payload_snapshot as _read_review_payload_snapshot,
     rel as _rel,
     resolve_under_root as _resolve_under_root,
+    retained_phase1_delta_dirs as _retained_phase1_delta_dirs,
     review_audit_event as _review_audit_event,
     review_key as _review_key,
     sha256_file as _sha256_file,
@@ -39,8 +40,8 @@ from ._util import (
 )
 from .action_policy import classify_reasons
 from .validation import ValidationError, validate_review_arguments
-from .paths import UnsafePathError, file_path, matching_files
-from .phase1 import DEFAULT_SOP_PATH, _archive_review_revision, _validated_sop
+from .paths import UnsafePathError, file_path, matching_files, read_validated
+from .phase1 import DEFAULT_SOP_PATH, DEFAULT_STATE_PATH, _archive_review_revision, _validated_sop
 from .eligibility import current_source
 
 REVIEW_RECORD_SCHEMA = "looping-box.review-record.v2"
@@ -533,7 +534,7 @@ def main() -> int:
         return 1
     print(f"{record['decision']}: {record['review_id']}")
     if args.command == "approve":
-        _print_review_resume(args.root, include_custom=True, approved=True)
+        _print_review_resume(args.root, include_custom=_custom_ingestion(args.root, args.review_id), approved=True)
     return 0
 
 
@@ -548,6 +549,24 @@ def _print_review_resume(
     if custom or include_custom:
         print("For custom Phase 1 ingestion, repeat your input, SOP, and state settings and omit --delta-dir.")
         print(f"Then run\nlooping-box supervisor --once --root {root_arg}")
+
+
+def _custom_ingestion(root: Path, review_id: str | None = None) -> bool:
+    """Whether `run` alone may not deliver approved work (read-only hint for the resume text).
+
+    True for an item staged with a custom SOP or input directory, or a workspace with a
+    registered alternate delta queue. Unreadable evidence keeps the fuller instructions.
+    """
+    try:
+        if review_id is not None:
+            payload, _ = _read_review_payload_snapshot(
+                _resolve_under_root(root, f"staging/reviews/{review_id}.json"))
+            if "source_sop" in payload or not payload["source_items"][0]["relative_path"].startswith("inbox/"):
+                return True
+        state_path = file_path(_resolve_under_root(root, DEFAULT_STATE_PATH))
+        return state_path.exists() and bool(_retained_phase1_delta_dirs(read_validated(state_path, "phase1_state")))
+    except (OSError, ValueError):
+        return True
 
 
 def _ask(prompt: str) -> str | None:
@@ -618,7 +637,7 @@ def _review_next(root: Path, approval_scope: str) -> int:
         changed = True
         custom = custom or ("source_sop" in payload or not source["relative_path"].startswith("inbox/"))
     if changed:
-        _print_review_resume(root, custom=custom, include_custom=not custom)
+        _print_review_resume(root, custom=custom, include_custom=not custom and _custom_ingestion(root))
     return 1 if failed else 0
 
 

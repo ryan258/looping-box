@@ -57,7 +57,7 @@ def evaluate(root: Path, samples: Path) -> int:
     extensions = {extension.lower() for extension in sop["allowed_extensions"]}
     groups = {name: source_files(samples / name, extensions) for name in ("hold", "pass")}
     if not all(groups.values()):
-        print(f"error: both {samples}/hold and {samples}/pass need supported input files", file=sys.stderr)
+        print(f"error: gate_error: both {samples}/hold and {samples}/pass need supported input files", file=sys.stderr)
         return 1
     misses = [p for p in groups["hold"] if not _verdict(sop, p)[0]]
     false_alarms = [(p, r) for p in groups["pass"] if (r := _verdict(sop, p)[0])]
@@ -83,5 +83,5 @@ def main() -> int:
             return explain(root, Path(args.file).expanduser())
         return evaluate(root, Path(args.dir).expanduser().resolve())
     except (ValueError, OSError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
+        print(f"error: gate_error: {exc}", file=sys.stderr)
         return 1

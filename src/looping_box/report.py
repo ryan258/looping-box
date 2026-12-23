@@ -5,6 +5,7 @@ import argparse
 import html
 import json
 import re
+import sys
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
@@ -22,6 +23,7 @@ from .validation import ValidationError, validate_data
 class ReportResult:
     text: str
     failed: bool
+    data: dict[str, Any]
 
 
 def _since_prefix(value: str) -> str:
@@ -102,7 +104,8 @@ def report_result(root: Path | str, *, since: str = "") -> ReportResult:
     def count_text(log, text):
         return "unavailable" if "audit directory" in errors or log + ".jsonl" in errors else text
 
-    lines = ["# Looping Box report", "", f"Period: {'since ' + since if since else 'all time'} (generated {utc_now()})",
+    generated_at = utc_now()
+    lines = ["# Looping Box report", "", f"Period: {'since ' + since if since else 'all time'} (generated {generated_at})",
              "", "## Activity", "",
              "- phase 1 runs: " + count_text("phase1", f"{len(phase1)} ({changed} files changed, {held_runs} run(s) with items held)"),
              "- supervisor runs: " + count_text("supervisor", f"{len(supervisor)} ({status_text})"),
@@ -137,6 +140,27 @@ def report_result(root: Path | str, *, since: str = "") -> ReportResult:
     if audit_failed:
         lines.append("Next: preserve and inspect/restore audit evidence; do not rewrite history to clear the warning.")
     runtime_warnings = [warning for event in supervisor for warning in event.get("runtime_warnings", [])]
+
+    def known(log, value):  # --json: a count from an unreadable log is null, never zero
+        return None if "audit directory" in errors or log + ".jsonl" in errors else value
+
+    data: dict[str, Any] = {
+        "since": since or None, "generated_at": generated_at,
+        "activity": {"phase1_runs": known("phase1", len(phase1)), "files_changed": known("phase1", changed),
+                     "runs_with_holds": known("phase1", held_runs),
+                     "supervisor_runs": known("supervisor", len(supervisor)),
+                     "supervisor_statuses": known("supervisor", dict(sorted(statuses.items()))),
+                     "decisions": known("review", len(decisions)), "pending_reviews": pending},
+        "decisions": [{"generated_at": event["generated_at"], "decision": event["event"].removeprefix("review."),
+                       "review_id": event.get("review_id", ""), "approver": event.get("approver", ""),
+                       "interactive": bool(event.get("interactive")), "note": event.get("note", "")}
+                      for event in decisions],
+        "integrity": {name: {"status": "broken" if log.broken_at is not None else "intact" if log.events else "empty",
+                             "broken_at": log.broken_at} for name, log in logs.items()},
+        "errors": errors, "missing_review_events": list(missing_review_events), "pending_error": pending_error,
+        "runtime_warnings": len(runtime_warnings), "latest_draft_usage": None, "latest_draft_usage_error": None,
+        "failed": audit_failed or pending_error is not None,
+    }
     if runtime_warnings:
         lines += ["", f"Completed model calls over the worker-runtime budget in this period: {len(runtime_warnings)}."]
     try:
@@ -147,12 +171,14 @@ def report_result(root: Path | str, *, since: str = "") -> ReportResult:
             usage = draft.get("usage")
             if usage and draft["generated_at"] >= since and _committed_execution_draft(draft_dir, draft, raw):
                 pairs = ", ".join(f"{name}={value}" for name, value in sorted(usage.items()))
+                data["latest_draft_usage"] = {"generated_at": draft["generated_at"], "usage": usage}
                 lines += ["", "## Latest draft model usage", "",
                           f"- {draft['generated_at']}: {pairs}",
                           "- Numbers are provider-reported for this draft batch."]
     except (OSError, ValueError) as exc:
+        data["latest_draft_usage_error"] = str(exc)
         lines += ["", "Latest draft usage unavailable: " + _cell(exc)]
-    return ReportResult("\n".join(lines) + "\n", audit_failed or pending_error is not None)
+    return ReportResult("\n".join(lines) + "\n", data["failed"], data)
 
 
 def build_report(root: Path | str, *, since: str = "") -> str:
@@ -166,7 +192,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Summarize audit logs and review decisions as markdown.")
     parser.add_argument("--root", default=default_root(), help="Workspace root ($LOOPING_BOX_ROOT, else cwd).")
     parser.add_argument("--since", default="", help="YYYY, YYYY-MM, YYYY-MM-DD, or full UTC timestamp.")
+    parser.add_argument("--json", action="store_true", help="Print the report as JSON instead of markdown.")
     args = parser.parse_args()
+    errors = sys.stderr if args.json else sys.stdout  # --json keeps stdout for JSON only
     try:
         _since_prefix(args.since)
     except ValueError as exc:
@@ -174,14 +202,17 @@ def main() -> int:
     try:
         args.root = Path(args.root).expanduser().resolve()
     except (ValueError, OSError, RuntimeError) as exc:
-        print(f"error: invalid_root: {args.root}: {exc}")
+        print(f"error: invalid_root: {args.root}: {exc}", file=errors)
         return 1
     try:
         result = report_result(args.root, since=args.since)
     except (ValueError, OSError) as exc:
-        print(f"error: report_error: {exc}")
+        print(f"error: report_error: {exc}", file=errors)
         return 1
-    print(result.text, end="")
+    if args.json:
+        print(json.dumps(result.data, indent=2))
+    else:
+        print(result.text, end="")
     return 1 if result.failed else 0
 
 

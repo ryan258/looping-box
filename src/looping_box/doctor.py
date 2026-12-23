@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import json
 import os
+import shlex
 import sys
 from pathlib import Path
 
@@ -35,8 +37,10 @@ def _files(directory: Path, pattern: str) -> list[Path]:
     return [file_path(path) for path in sorted(entries) if fnmatch.fnmatchcase(path.name, pattern)]
 
 
-def run_doctor(root: Path | str) -> list[Finding]:
+def run_doctor(root: Path | str, *, shown_root: Path | str | None = None) -> list[Finding]:
+    """`shown_root` is the root to print in remedies when it differs from the one inspected (restore staging)."""
     root_path = Path(root).resolve()
+    root_arg = shlex.quote(str(root_path if shown_root is None else shown_root))
     findings: list[Finding] = []
 
     def ok(message):
@@ -86,9 +90,9 @@ def run_doctor(root: Path | str) -> list[Finding]:
         state = load_world_state(root_path)
         recovery = state["recovery"]
         if recovery["last_error"]:
-            warn(f"last run failed: {recovery['last_error']}", "run: looping-box status")
+            warn(f"last run failed: {recovery['last_error']}", f"run: looping-box status --root {root_arg}")
         elif recovery["operator_action_required"]:
-            warn(f"operator action required ({recovery['blocked_reason'] or 'review'})", "run: looping-box status")
+            warn(f"operator action required ({recovery['blocked_reason'] or 'review'})", f"run: looping-box status --root {root_arg}")
         else:
             ok("supervisor state readable" if state.get("last_run_at") else "supervisor never run: no run evidence")
         for worker_id, artifact, kind in (("context_builder", "context_package.json", "context_package"),
@@ -108,7 +112,7 @@ def run_doctor(root: Path | str) -> list[Finding]:
         if pending:
             unverifiable = sum(bool(review.get("unverifiable_decision")) for review in pending)
             warn(f"{len(pending)} pending review(s), {unverifiable} unverifiable decision(s)",
-                 "looping-box review list; inspect/decide or deliberately edit/remove source then ingest")
+                 f"looping-box review --root {root_arg} list; inspect/decide or deliberately edit/remove source then ingest")
         else:
             ok("no pending reviews")
     except UnsafePathError:
@@ -209,6 +213,7 @@ def main() -> int:
         default=default_root(),
         help="Project root. Defaults to $LOOPING_BOX_ROOT, else the current directory.",
     )
+    parser.add_argument("--json", action="store_true", help="Print findings as JSON.")
     args = parser.parse_args()
     try:
         args.root = Path(args.root).expanduser().resolve()
@@ -220,12 +225,17 @@ def main() -> int:
     except (ValueError, OSError) as exc:
         print(f"error: doctor_error: {exc}", file=sys.stderr)
         return 1
+    failed = sum(1 for level, _, _ in findings if level == "fail")
+    warned = sum(1 for level, _, _ in findings if level == "warn")
+    if args.json:
+        print(json.dumps({"findings": [{"level": level, "message": message, "remedy": remedy}
+                                       for level, message, remedy in findings],
+                          "failed": failed, "warnings": warned}, indent=2))
+        return 1 if failed else 0
     for level, message, remedy in findings:
         print(f"[{level.upper():4}] {message}")
         if remedy:
             print(f"       fix: {remedy}")
-    failed = sum(1 for level, _, _ in findings if level == "fail")
-    warned = sum(1 for level, _, _ in findings if level == "warn")
     print(f"{failed} failed, {warned} warning(s)")
     return 1 if failed else 0
 

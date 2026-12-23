@@ -117,8 +117,15 @@ _RESOURCE_LIMIT_REASONS = {"file_count_limit", "payload_size_limit", "worker_tim
 def _next_action(reason: str, root: Path | None = None) -> str:
     flag = f" --root {shlex.quote(str(root))}" if root is not None else ""
     supervise = f"looping-box supervisor --once{flag}"
+    # Choose by the error's code and detail, never by a word inside a path it names: drop the
+    # workspace root (it may contain spaces), then every remaining path-like word.
+    if root is not None:
+        reason = reason.replace(str(root), "")
+    reason = " ".join(word for word in reason.split() if "/" not in word)
     if "source_reingest_required" in reason:
         return f"ingest the changed source with looping-box phase1{flag}, then run {supervise}"
+    if "review_state_unavailable" in reason:  # REV-02: ingestion is the reconciliation operation
+        return f"rebuild the review index by ingesting with looping-box phase1{flag}, then run {supervise}"
     if "model" in reason:
         return f"fix model configuration/provider availability, then run {supervise}"
     if "routing_disabled" in reason:
@@ -130,32 +137,51 @@ def _next_action(reason: str, root: Path | None = None) -> str:
     return f"preserve and inspect/restore the named evidence, then run {supervise}"
 
 
-def status_summary(root: Path | str) -> str:
+def status_data(root: Path | str) -> dict[str, Any]:
+    """Structured status: what `status` prints and what `status --json` emits."""
     root_path = Path(root).resolve()
     state = load_world_state(root_path)
     recovery = state["recovery"]
     pending = list_reviews(root_path)
-    review_cmd = f"looping-box review --root {shlex.quote(str(root_path))}"
-    details = [f"last run: {state.get('last_run_at') or 'never (no run evidence)'}",
-               f"pending reviews: {len(pending)} ({review_cmd} list)"]
-    unverifiable = sum(bool(review.get("unverifiable_decision")) for review in pending)
-    if unverifiable:
-        details.append(f"warning: {unverifiable} decision record(s) did not verify (run: {review_cmd} key)")
+    root_arg = shlex.quote(str(root_path))
+    initialized = (root_path / "config/sops/phase1_ingestion.json").exists()  # without it `run` is workspace_uninitialized
+    run_step = f"looping-box run --root {root_arg}" if initialized else f"looping-box init {root_arg}"
+    data = {"status": "clear", "root": str(root_path), "last_run_at": state.get("last_run_at") or None,
+            "last_run": state["runs"][-1] if state.get("runs") else None, "pending_reviews": len(pending),
+            "unverifiable_decisions": sum(bool(review.get("unverifiable_decision")) for review in pending),
+            "error": None, "pending": None, "next": run_step}
     if recovery.get("last_error"):
-        return "\n".join(["status: failed", f"error: {recovery['last_error']}", *details,
-                          "Next: " + _next_action(recovery["last_error"], root_path)])
-    if recovery.get("operator_action_required"):
-        payload = recovery.get("pending_review_payload") or "cache/supervisor/blocked.json"
+        data.update(status="failed", error=recovery["last_error"], next=_next_action(recovery["last_error"], root_path))
+    elif recovery.get("operator_action_required"):
         reason = recovery.get("blocked_reason") or "review"
         if reason in _RESOURCE_LIMIT_REASONS or reason == "routing_disabled":
             next_step = _next_action(reason, root_path)
+        elif not pending:  # every review is decided; the next pass ingests the decisions
+            next_step = run_step
         else:
-            next_step = f"inspect/decide pending reviews ({review_cmd} approve|reject), or deliberately edit/remove source then ingest"
-        return "\n".join(["status: operator action required", f"pending: {payload}", *details, f"Next: {next_step}"])
-    if pending:
-        return "\n".join(["status: operator action required", *details,
-                          "Next: inspect/decide each pending review, or deliberately edit/remove source then ingest"])
-    return "\n".join(["status: clear", *details, f"Next: looping-box run --root {shlex.quote(str(root_path))}"])
+            next_step = (f"inspect/decide pending reviews (looping-box review --root {root_arg} approve|reject), "
+                         "or deliberately edit/remove source then ingest")
+        data.update(status="operator action required", next=next_step,
+                    pending=recovery.get("pending_review_payload") or "cache/supervisor/blocked.json")
+    elif pending:
+        data.update(status="operator action required",
+                    next="inspect/decide each pending review, or deliberately edit/remove source then ingest")
+    return data
+
+
+def status_summary(root: Path | str) -> str:
+    data = status_data(root)
+    review_cmd = f"looping-box review --root {shlex.quote(data['root'])}"
+    lines = [f"status: {data['status']}"]
+    if data["error"] is not None:
+        lines.append(f"error: {data['error']}")
+    if data["pending"] is not None:
+        lines.append(f"pending: {data['pending']}")
+    lines += [f"last run: {data['last_run_at'] or 'never (no run evidence)'}",
+              f"pending reviews: {data['pending_reviews']} ({review_cmd} list)"]
+    if data["unverifiable_decisions"]:
+        lines.append(f"warning: {data['unverifiable_decisions']} decision record(s) did not verify (run: {review_cmd} key)")
+    return "\n".join([*lines, "Next: " + data["next"]])
 
 
 def _run_supervisor_locked(
@@ -687,10 +713,13 @@ def main() -> int:
     )
     parser.add_argument("--once", action="store_true", help="Run one supervisor pass.")
     parser.add_argument("--status", action="store_true", help="Print supervisor status.")
+    parser.add_argument("--json", action="store_true", help="With --status: print the status as JSON.")
     args = parser.parse_args()
 
     if not args.status and not args.once:
         parser.error("pass --once to run a supervisor pass, or --status to inspect state")
+    if args.json and not args.status:
+        parser.error("--json applies to --status")
     try:
         args.root = Path(args.root).expanduser().resolve()
     except (ValueError, OSError, RuntimeError) as exc:
@@ -698,7 +727,7 @@ def main() -> int:
         return 1
     try:
         if args.status:
-            print(status_summary(args.root))
+            print(json.dumps(status_data(args.root), indent=2) if args.json else status_summary(args.root))
             return 0
         result = run_supervisor(args.root)
     except RuntimeError as exc:  # another phase1/supervisor/review holds the lock
@@ -715,6 +744,9 @@ def main() -> int:
                 print(f"warning: {entry['message']}")
     if result["recovery"]["operator_action_required"]:
         print(f"pending: {result['recovery']['pending_review_payload']}")
+    if result["status"] == "failed":
+        error = result["recovery"]["last_error"] or "worker failed"
+        print(f"error: {error}\nNext: {_next_action(error, args.root)}", file=sys.stderr)
     # Exit codes: 0 ok, 1 failed (retry after fixing) or busy, 2 blocked (operator action required).
     return {"failed": 1, "blocked": 2}.get(result["status"], 0)
 

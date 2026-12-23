@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import hmac
 import io
@@ -109,6 +110,7 @@ def _add(archive: tarfile.TarFile, name: str, stream: BinaryIO, size: int) -> No
 
 def write_bundle(root: Path, out: Path, kind: str) -> dict[str, Any]:
     """Snapshot under the workspace lock and publish a private archive without clobbering."""
+    typed = out
     root, out = root.resolve(), out.expanduser()
     if out.is_symlink():
         raise ValueError(f"bundle destination is a symbolic link: {out}")
@@ -129,7 +131,11 @@ def write_bundle(root: Path, out: Path, kind: str) -> dict[str, Any]:
         manifest = {"schema": MANIFEST_SCHEMA, "kind": kind, "looping_box": __version__,
                     "generated_at": utc_now(), "files": {}, "audit_heads": _audit_heads(logs),
                     "directories": directories, "skipped": skipped}
-        with tempfile.NamedTemporaryFile(dir=out.parent, prefix=".looping-box-", suffix=".tmp") as temp:
+        try:
+            temp = tempfile.NamedTemporaryFile(dir=out.parent, prefix=".looping-box-", suffix=".tmp")
+        except OSError as exc:  # name --out and its directory, not the private temporary file
+            raise ValueError(f"{typed}: [Errno {exc.errno}] {exc.strerror}: '{out.parent}'") from exc
+        with temp:
             total = 0
             with tarfile.open(fileobj=temp, mode="w:gz") as archive:
                 for relative, path in files:
@@ -330,7 +336,12 @@ def _decision_checks(root: Path, problems: list[str], *, restoring: bool) -> lis
 
 
 def _verify_staged(bundle: Path, root: Path, *, restoring: bool = False) -> tuple[list[str], list[str], dict[str, Any]]:
-    manifest, problems = _read_bundle(bundle, root)
+    try:
+        manifest, problems = _read_bundle(bundle, root)
+    except (OSError, ValueError, EOFError, RecursionError, tarfile.TarError) as exc:
+        if getattr(exc, "filename", None):  # an OS error that already names its path
+            raise
+        raise ValueError(f"{bundle}: {exc}") from exc  # gzip/tar/JSON text alone names no file
     # Missing inventory entries prevent extraction. A hash mismatch can still be
     # reported alongside a broken chain, but nothing from such a bundle is restored.
     if any(problem.startswith(("missing file:", "unlisted file:")) for problem in problems):
@@ -350,21 +361,34 @@ def verify_bundle(bundle: Path) -> tuple[list[str], list[str], dict[str, Any]]:
         return _verify_staged(bundle, Path(tmp).resolve())
 
 
+@contextlib.contextmanager
+def _missing_parents(target: Path):
+    """Create the target's missing parents; afterwards remove the ones made here that are still empty."""
+    made = [path for path in (target.parent, *target.parent.parents) if not path.exists()]  # deepest first
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        yield
+    finally:
+        for path in made:  # a restored target keeps them all in use; rmdir refuses anything not empty
+            with contextlib.suppress(OSError):
+                path.rmdir()
+
+
 def restore_bundle(bundle: Path, target: Path) -> tuple[list[str], list[str]]:
     from .doctor import run_doctor
 
     target = target.expanduser().resolve()
     if target.exists() and (not target.is_dir() or any(target.iterdir())):
         raise ValueError(f"restore target must be empty: {target}")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=target.parent, prefix=".looping-box-restore-") as tmp:
+    with _missing_parents(target), \
+            tempfile.TemporaryDirectory(dir=target.parent, prefix=".looping-box-restore-") as tmp:
         staged = Path(tmp).resolve()
         problems, notes, manifest = _verify_staged(bundle, staged, restoring=True)
         if manifest["kind"] != "backup":
             raise ValueError("only a backup bundle can be restored (this is an evidence export)")
         if problems:
             return problems, notes
-        findings = run_doctor(staged)
+        findings = run_doctor(staged, shown_root=target)
         for level, message, remedy in findings:
             if level == "ok":
                 continue
@@ -395,7 +419,11 @@ def check_anchors(root: Path, anchors: Path) -> list[str]:
     logs = _inspect_logs(root)
     problems = _audit_problems(root, logs)
     count = 0
-    for number, line in enumerate(anchors.read_text(encoding="utf-8").splitlines(), 1):
+    try:
+        text = anchors.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:  # the decode error alone names no file
+        raise ValueError(f"{anchors}: {exc}") from exc
+    for number, line in enumerate(text.splitlines(), 1):
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         parts = line.split()
@@ -484,7 +512,7 @@ def main(command: str) -> int:
         print("\n".join(lines) or "no audit events to anchor")
         return 0
     except (OSError, ValueError, EOFError, RecursionError, tarfile.TarError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
+        print(f"error: {command}_error: {exc}", file=sys.stderr)
         return 1
     except RuntimeError as exc:
         print(f"busy: {exc}", file=sys.stderr)

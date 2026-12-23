@@ -1333,8 +1333,9 @@ def main() -> int:
         return 1
     print(f"worker: {output['worker_id']}")
     print(f"status: {output['status']}")
+    label = "planned" if args.dry_run else "artifact"  # a dry run wrote nothing
     for artifact in output["outputs"]["artifacts"]:
-        print(f"artifact: {artifact}")
+        print(f"{label}: {artifact}")
     for error in output["errors"]:
         print(f"error: {error['code']}: {error['message']}")
     # Exit codes: 0 ok, 1 failed (retry after fixing), 2 blocked (operator action required).
