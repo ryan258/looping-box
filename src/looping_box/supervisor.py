@@ -440,6 +440,14 @@ def _blocked_with_rollback(
                     plan=plan, worker_outputs=attempted, update_workers=False)
 
 
+def _primary_error(errors: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Prefer a fatal failure over earlier quarantine notes so status surfaces the real stop reason."""
+    if not errors:
+        return None
+    quarantine = {"malformed_delta_quarantined", "malformed_delta", "invalid_delta", "unsupported_delta_schema"}
+    return next((error for error in errors if error.get("code") not in quarantine), errors[0])
+
+
 def _blocked(
     root: Path, state: dict[str, Any], generated_at: str, reason: str, message: str,
     source_deltas: list[str], *, plan: list[str] | None = None,
@@ -451,7 +459,8 @@ def _blocked(
     _write_json(payload_path, payload)
     outputs = worker_outputs or []
     failure = next((output for output in outputs if output["status"] == "failed"), None)
-    recovery = {"last_error": (failure["errors"][0]["message"] if failure["errors"] else "worker failed") if failure else None,
+    primary = _primary_error(failure["errors"]) if failure else None
+    recovery = {"last_error": (primary["message"] if primary else "worker failed") if failure else None,
                 "blocked_reason": reason, "pending_review_payload": _rel(root, payload_path),
                 "operator_action_required": True}
     return _finish_supervisor(root, state, generated_at, "failed" if failure else "blocked", plan or [],
@@ -651,8 +660,9 @@ def _run_worker_with_runtime(
 def _recovery_from_outputs(root: Path, worker_outputs: list[dict[str, Any]]) -> dict[str, Any]:
     for output in worker_outputs:
         if output["status"] == "failed":
+            primary = _primary_error(output["errors"])
             return {
-                "last_error": output["errors"][0]["message"] if output["errors"] else "worker failed",
+                "last_error": primary["message"] if primary else "worker failed",
                 "blocked_reason": None,
                 "pending_review_payload": None,
                 "operator_action_required": False,
