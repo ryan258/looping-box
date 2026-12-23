@@ -100,9 +100,6 @@ Type 'approve': approve
 approved: review-3a3aada822f63534
 Item approved for local drafting. With default ingestion settings, run this next.
 looping-box run --root /private/tmp/looping-box-demo
-For custom Phase 1 ingestion, repeat your input, SOP, and state settings and omit --delta-dir.
-Then run
-looping-box supervisor --once --root /private/tmp/looping-box-demo
 ```
 
 Copy the `looping-box run --root ...` command from your terminal. After it

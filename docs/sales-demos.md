@@ -111,9 +111,6 @@ Its excerpt stays out of the draft text until the source is eligible.
    approved: review-bec25b3db48c36ba
    Item approved for local drafting. With default ingestion settings, run this next.
    looping-box run --root /private/tmp/looping-box-demo
-   For custom Phase 1 ingestion, repeat your input, SOP, and state settings and omit --delta-dir.
-   Then run
-   looping-box supervisor --once --root /private/tmp/looping-box-demo
    ```
 
 3. Copy the `looping-box run --root ...` command from the terminal and run it

@@ -384,6 +384,100 @@ C11 (Python floor/cap is an owner choice).
 - **E15 deferred:** no v2 artifact exists yet, so a migration has nothing to transform.
   Backup/restore, its prerequisite, is now in place.
 
+## 8e. Dec 23 status (2026-12-23)
+
+- **E06 done:** `--json` on `status`, `doctor`, `report`, and `run` (final summary: the
+  status fields plus `exit_code`, on exit 0 or 2), following `review list --json`. Text
+  output and exit codes are unchanged. `review show` already prints JSON.
+- **E16 not started, blocked on the spec:** OPS-02 says doctor performs no "automatic
+  repair, state reset, or file writes", and A27 requires it to classify "without writes".
+  An opt-in `--fix` needs the owner to scope that clause to plain `doctor` first.
+- **E17 done, adjusted:** `completion zsh|bash` prints one static script (zsh loads it
+  through `bashcompinit`). Review IDs come from the read-only `review list` at TAB time,
+  so decided items are not offered. `--ws` names are skipped: E14 does not exist.
+- **C16 done:** the approval message prints the custom-ingestion follow-up only for an
+  item staged with a custom SOP or input directory, or a workspace with a registered
+  alternate delta directory. Both are read from existing evidence after the decision;
+  unreadable evidence keeps the full text.
+- **E08 remainder not started, blocked on the spec:** MOD-04 says "No retry/backoff,
+  model fallback, streaming, cost accounting", WRK-09 caps a note at "at most one
+  request", and section 19 excludes "model retries/fallback/cost features". The
+  December 5 amendment allows usage "reported for the latest completed batch" only.
+  A retry and a period cost section each need an owner amendment first.
+- **E09 not started, blocked on the spec:** section 19 excludes "new formats", CFG-01
+  fixes the default extensions, and ING-03 defines the decoded text the gate, excerpt,
+  and approval recheck (REV-04) share. Adding `.eml`, `.html`, or `.csv` to a
+  workspace's `allowed_extensions` already ingests them as raw text; encoded mail
+  bodies and tag-split HTML words are not decoded for the gate.
+- **Defect pass done (five fixed, tests in `tests/test_cli.py::NextStepTests`):**
+  1. A failed `run` / `supervisor --once` printed only `status: failed`; it now prints
+     `error:` and `Next:` on stderr (CLI-03, README `run --json` paragraph).
+  2. `status` after the last decision said to decide reviews with `pending reviews: 0`;
+     it now points at `looping-box run --root ROOT` (OPS-01).
+  3. `doctor` remedies (and the `restore` notes built from them) omitted `--root`, so a
+     pasted remedy inspected the current directory; they now name the workspace (CLI-01).
+  4. A `review_state_unavailable` error pointed at `supervisor --once`, which fails the
+     same way; it now points at ingestion (REV-02).
+  5. `status` on a root without the ingestion SOP pointed at `run`, which exits 1
+     there; it now points at `looping-box init ROOT` (CFG-01).
+- **Second defect pass done (four fixed, tests in `tests/test_cli.py`, `NextStepTests`
+  and `CompletionTests`):**
+  1. `_next_action` matched its trigger words against the whole error text, absolute
+     path included, so a workspace named `model-notes` with a corrupt world state was
+     told to fix the model. It now matches the message with paths removed (OPS-01).
+     A code-only match is not possible without a stored change: `last_error` keeps a
+     failed worker's message, not its code, and a model failure has no code prefix.
+  2. Completion offered no review IDs for a quoted or backslash-escaped `--root`. The
+     script now takes off one layer of quotes, or unescapes backslash-space, without
+     evaluating the word. Tested under bash 3.2, current bash, and zsh's `sh` emulation
+     (how `bashcompinit` runs the function); a live zsh TAB was not driven.
+  3. `export`, `backup`, `verify`, `restore`, and `anchor` printed `error: <text>` with
+     no operation code, and an unreadable bundle printed gzip or JSON text that named
+     no file. They now print `error: <command>_error: ...` and name the bundle (CLI-03).
+  4. `gate explain` and `gate eval` had the same gap; they now print
+     `error: gate_error: ...` (CLI-03).
+- **Third defect pass done (four fixed, plus completion; tests in `tests/test_cli.py`,
+  `NextStepTests` and `CompletionTests`):**
+  1. `backup --out` and `export --out` into a missing, read-only, or non-directory
+     parent named the hidden `.looping-box-XXXX.tmp` file. They now name the `--out`
+     value as typed and the resolved directory (CLI-03).
+  2. `anchor --check` on a file that is not UTF-8 printed the decode error without the
+     file name; it now names the file. `anchor --to` never decodes the file, `gate`
+     decodes with replacement, and `phase1 --sop` already names its file (CLI-03).
+  3. A failed `restore` left the empty parent directories it had created. It now removes
+     the ones it made, deepest first, only while each is still empty.
+  4. `worker --dry-run` printed planned files as `artifact:` lines; it now prints
+     `planned:`. Nothing in the spec, README, tests, or demo scripts pinned the label
+     (WRK-02 names `planned_actions` in the worker output, which is unchanged).
+  5. Completion now reads mixed quoting, any backslash escape, and a leading `$HOME/` in
+     the `--root` word, by parameter expansion only. A path that really contains a quote
+     mark or backslash in an unquoted or mixed word, a word that starts and ends with a
+     quote mark and has more inside, and other variables are still offered nothing.
+     Tested under bash 3.2, current bash, and zsh's `sh` emulation; a live TAB was not driven.
+- **Defect pass, reproduced and left open:**
+  - `status` still prints `status: clear` (exit 0) for a root that is not a workspace.
+    OPS-01 defines missing world state as never-run, so a different status or exit code
+    is an owner decision.
+  - `workspace_uninitialized` says `run looping-box init` without the directory, which
+    initializes the current directory when `--root` was used. The text is raised in
+    `_validated_source_sop` (GitNexus upstream risk CRITICAL through `_validated_sop`), so it
+    was not edited.
+  - A quarantine note hides the failure that stopped the pass. When one pass has a
+    malformed delta beside a valid one and the context build then fails
+    (`source_reingest_required`, or `model_error` with a context model configured),
+    the worker lists the quarantine note first and the supervisor saves the first
+    message. `status` then shows the `moved to ...bad` text with `Next: preserve and
+    inspect/restore the named evidence`, not `ingest the changed source with
+    looping-box phase1` (WRK-05) or `fix model configuration`. A second
+    `supervisor --once` shows the real error. The choice is made in
+    `_recovery_from_outputs` and `_blocked` (GitNexus upstream risk HIGH), so neither
+    was edited; `test_quarantine_error_provenance_survives_subsequent_model_failure`
+    pins the worker's order, so reordering there is not the fix either.
+  - Smaller, not fixed: an unsupported-schema delta that also lacks fields reports the
+    missing field, so its `Next:` is the generic one; `restore` into an existing parent
+    that is not writable names the hidden staging directory
+    (`.../.looping-box-restore-XXXX`), not the target.
+
 ## 9. Decisions only the owner can make
 
 1. **Target user.** (A) Ryan's personal drafting desk; (B) consultants and client-facing teams who

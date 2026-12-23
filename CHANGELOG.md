@@ -1,5 +1,90 @@
 # Changelog
 
+## Unreleased — scripting and completion (2026-12-23; review E06, E17)
+
+- `--json` on `status`, `doctor`, `report`, and `run` (final summary; progress
+  moves to stderr) prints one JSON document on stdout. Text output and exit
+  codes are unchanged. `looping-box completion zsh|bash` prints a static
+  completion script for commands, flags, and pending review IDs.
+- `review approve` and `review next` print the custom `phase1` follow-up only when
+  the item came from a custom SOP or input directory, or the workspace has a
+  registered alternate delta directory. The default path prints the `run`
+  command alone (review C16). No stored artifact changes.
+- Defect pass on printed next steps (same day). No stored artifact, schema, or
+  exit code changes.
+  - A failed `run` or `supervisor --once` pass now prints its diagnostic on stderr:
+    `error: <saved last error>` and `Next: <the same next action status prints>`.
+    It printed only `status: failed` and the plan (CLI-03).
+  - `status` and `status --json`: when the saved block is a review block and no
+    review is still pending, the next step is `looping-box run --root ROOT`. It was
+    `inspect/decide pending reviews (looping-box review --root ROOT approve|reject),
+    or deliberately edit/remove source then ingest` with `pending reviews: 0` (OPS-01).
+  - `status` and `status --json`: when `config/sops/phase1_ingestion.json` is missing,
+    the next step is `looping-box init ROOT`. It was `looping-box run --root ROOT`,
+    which exits 1 `workspace_uninitialized` there (CFG-01). The status line is unchanged.
+  - `status`, `supervisor --once`: a `review_state_unavailable` error now prints
+    `Next: rebuild the review index by ingesting with looping-box phase1 --root ROOT,
+    then run looping-box supervisor --once --root ROOT`. It was `preserve and
+    inspect/restore the named evidence, then run looping-box supervisor --once
+    --root ROOT`, which fails the same way (REV-02).
+  - `doctor` remedies name the workspace: `run: looping-box status --root ROOT` (was
+    `run: looping-box status`, two findings) and `looping-box review --root ROOT list;
+    inspect/decide or deliberately edit/remove source then ingest` (was
+    `looping-box review list; ...`). `restore` prints the same remedies with the
+    restore destination as ROOT.
+- Second defect pass (same day). No stored artifact, schema, or exit code changes.
+  - The `Next:` line on `status`, `status --json`, `run`, and `supervisor --once` is
+    chosen from the error's code and detail with every path removed (the workspace
+    root, then any word containing `/`). A workspace at `.../model-notes` with a
+    corrupt `.world_state.json` printed `Next: fix model configuration/provider
+    availability, ...`; it now prints `Next: preserve and inspect/restore the named
+    evidence, then run looping-box supervisor --once --root ROOT`. The same held for
+    `schema`, `routing_disabled`, `worker_timeout`, `file_count_limit`,
+    `payload_size_limit`, `source_reingest_required`, and `review_state_unavailable`
+    in a path. No `Next:` wording changed, and no error message changed (OPS-01).
+  - The completion script takes one layer of quoting off the `--root` word before it
+    reads review IDs: `--root '/x/my ws'`, `--root "/x/my ws"`, and `--root /x/my\ ws`
+    now offer pending IDs after `review show|approve|reject`. They offered nothing.
+    The word is never evaluated; `~` is expanded by the tool itself. Re-run
+    `eval "$(looping-box completion zsh)"` (or `bash`) to load the new script.
+  - `export`, `backup`, `verify`, `restore`, and `anchor` failures carry the
+    operation code: `error: backup_error: ...`, `error: export_error: ...`,
+    `error: verify_error: ...`, `error: restore_error: ...`, `error: anchor_error: ...`
+    (was `error: ...`). An unreadable bundle is named: `error: verify_error:
+    /x/b.tar.gz: Compressed file ended before the end-of-stream marker was reached`
+    (was `error: Compressed file ended ...`); the same for `restore`, an empty file,
+    a non-gzip file, and a corrupt manifest (CLI-03).
+  - `gate explain` and `gate eval` failures carry `gate_error`: `error: gate_error:
+    [Errno 2] No such file or directory: 'FILE'`, `error: gate_error: file is outside
+    the workspace input policy: FILE`, `error: gate_error: both DIR/hold and DIR/pass
+    need supported input files` (each was `error: ...`) (CLI-03).
+- Third defect pass (same day). No stored artifact, schema, error code, or exit code
+  changes.
+  - `backup --out` and `export --out` into a directory that is missing, read-only, or
+    not a directory name the `--out` value as typed and the resolved directory:
+    `error: backup_error: /x/nodir/b.tar.gz: [Errno 2] No such file or directory:
+    '/x/nodir'` (was `error: backup_error: [Errno 2] No such file or directory:
+    '/x/nodir/.looping-box-XXXXXXXX.tmp'`); the same shape for `[Errno 13] Permission
+    denied` and `[Errno 20] Not a directory`, and for `export_error`. Nothing is left
+    behind, as before (CLI-03).
+  - `anchor --check FILE` on a file that is not UTF-8 names it: `error: anchor_error:
+    FILE: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte` (was
+    `error: anchor_error: 'utf-8' codec can't decode ...`). `anchor --to` appends bytes
+    and never decodes the file, so it was not affected (CLI-03).
+  - A failed `restore` removes the parent directories it created for the target, deepest
+    first, and only while each is still empty. A directory that existed before the
+    command, or that holds anything, is left alone. It left the new empty parents
+    behind. A successful restore is unchanged.
+  - `worker <id> --dry-run` prints each planned file as `planned: PATH`. It printed
+    `artifact: PATH`, the label a real pass uses for a file it wrote. A real pass still
+    prints `artifact: PATH`; the worker output JSON and exit codes are unchanged (WRK-02).
+  - The completion script reads more `--root` spellings before it looks up review IDs:
+    mixed quoting (`/x/my' 'ws`), any backslash escape (`/x/my\ \(ws\)`), and a leading
+    `$HOME/`, bare or inside double quotes (`"$HOME/x"`). In an unquoted or mixed word
+    every quote mark and backslash is dropped, so a path that really contains one is
+    still not offered IDs; other variables are not expanded. The word is never
+    evaluated. Re-run `eval "$(looping-box completion zsh)"` (or `bash`) to load it.
+
 ## Unreleased — local recovery and drafting corrections (2026-12-05)
 
 - Backup reports exclusions and bounds archive size. Restore uses a private

@@ -107,12 +107,12 @@ and `looping-box-review` entry points remain supported.
 | Command | Purpose |
 |---|---|
 | `init [DIR] [--profile notes\|deals]` | Create missing scaffold; keep existing files |
-| `run [--root R]` | Default ingestion followed by one supervisor pass |
-| `status [--root R]` | Inspect saved recovery and live review evidence |
+| `run [--root R] [--json]` | Default ingestion followed by one supervisor pass |
+| `status [--root R] [--json]` | Inspect saved recovery and live review evidence |
 | `phase1 [--root R]` | Ingest only; accepts contained custom paths |
 | `supervisor --once [--root R]` | Run the workers once |
 | `supervisor --status [--root R]` | Inspect only; wins if both flags occur |
-| `worker context_builder --dry-run [--root R]` | Plan context work without writes or model calls |
+| `worker context_builder --dry-run [--root R]` | Plan context work without writes or model calls; planned files print as `planned:` lines, written ones as `artifact:` |
 | `worker execution_engine [--root R]` | Write drafts from eligible current context |
 | `review [--root R] list [--json]` | List current reviews |
 | `review [--root R] next` | Walk pending reviews in a terminal: approve, reject, skip, quit |
@@ -125,8 +125,21 @@ and `looping-box-review` entry points remain supported.
 | `export` / `backup [--root R] --out FILE` | Evidence bundle / whole-workspace backup (`.tar.gz`) |
 | `verify FILE` · `restore FILE DIR` | Check a bundle; restore a backup into an empty directory |
 | `anchor [--root R] [--to FILE \| --check FILE]` | Record or check audit-chain heads outside the workspace |
-| `doctor [--root R]` | Read-only local checks and remedies |
-| `report [--root R] [--since PREFIX]` | Markdown activity and integrity report |
+| `doctor [--root R] [--json]` | Read-only local checks and remedies |
+| `report [--root R] [--since PREFIX] [--json]` | Markdown activity and integrity report |
+| `completion zsh\|bash` | Print a shell completion script to stdout; installs nothing |
+
+`--json` on `status`, `doctor`, `report`, `run`, and `review list` prints one JSON
+document on stdout for scripts; text output and exit codes are unchanged without
+it. `run --json` sends its progress lines to stderr and prints the final status
+summary (the `status --json` fields plus `exit_code`) on exit 0 or 2; when `run`
+exits 1, stdout is empty and the diagnostic is on stderr. `doctor` and `report`
+still print their findings as JSON when a finding makes them exit 1.
+
+Tab completion for commands, flags, and pending review IDs: add
+`eval "$(looping-box completion zsh)"` to `~/.zshrc` (or `completion bash` to
+`~/.bashrc`). IDs are read at TAB time with the read-only `review list`; a
+missing or invalid workspace offers nothing.
 
 Root precedence is **explicit `--root` → `LOOPING_BOX_ROOT` → cwd**. The selected
 root expands `~` and resolves aliases; a user-selected root symlink is allowed.
@@ -241,13 +254,13 @@ Type 'approve': approve
 approved: review-3a3aada822f63534
 Item approved for local drafting. With default ingestion settings, run this next.
 looping-box run --root /private/tmp/looping-box-demo
-For custom Phase 1 ingestion, repeat your input, SOP, and state settings and omit --delta-dir.
-Then run
-looping-box supervisor --once --root /private/tmp/looping-box-demo
 ```
 
 With default ingestion settings, copy the `looping-box run --root ...` command
-from your own terminal. It includes the workspace you approved in. The
+from your own terminal. It includes the workspace you approved in. Custom
+`phase1` instructions follow that command only when the item came from a custom
+SOP or input directory, or the workspace has a registered alternate delta
+directory. The
 [interactive offline walkthrough](docs/DEMOS.md#a-held-item-with-a-real-human-decision)
 shows how to check the resulting draft.
 
