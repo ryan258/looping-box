@@ -1,4 +1,4 @@
-A same-day note to a small-business owner after a one-hour help-desk fix, built only from these notes:
+A same-day note to a small-business owner after a help-desk fix, built only from these notes:
 
 ## What we set up
 - **The fix:** which fix, in plain words [L#]
