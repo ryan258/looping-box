@@ -86,8 +86,6 @@ def _validate(value: Any, rule: dict[str, Any], path: str, root: dict[str, Any])
             branch = rule.get("then", {})
         _validate(value, branch, path, root)
     if isinstance(value, str):
-        if len(value) < rule.get("minLength", 0):
-            raise ValueError(f"{path}: string is too short")
         if "pattern" in rule and re.search(rule["pattern"], value) is None:
             raise ValueError(f"{path}: invalid string format")
         if rule.get("format") == "date-time":

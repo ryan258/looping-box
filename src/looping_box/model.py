@@ -191,17 +191,15 @@ def complete(
     role: str,
     prompt: str,
     *,
-    system: str | None = None,
     root: Path | str = ".",
-    temperature: float = 0.0,
     timeout: float = 60.0,
 ) -> dict[str, Any]:
     """Call the role's model. Raises if the role/key is not configured."""
-    return _complete(role, prompt, role_settings(role, root=root), system, temperature, timeout)
+    return _complete(role, prompt, role_settings(role, root=root), timeout)
 
 
 def _complete(
-    role: str, prompt: str, settings: RoleSettings, system: str | None, temperature: float, timeout: float
+    role: str, prompt: str, settings: RoleSettings, timeout: float
 ) -> dict[str, Any]:
     model = settings.model_id
     if not model:
@@ -214,11 +212,9 @@ def _complete(
         base_url = parse_base_url(settings.base_url).geturl().rstrip("/")
     except ValueError as exc:
         raise ModelError(str(exc)) from None
-    messages = ([{"role": "system", "content": system}] if system else []) + [
-        {"role": "user", "content": prompt}
-    ]
+    messages = [{"role": "user", "content": prompt}]
     body = json.dumps(
-        {"model": model, "messages": messages, "temperature": temperature}, ensure_ascii=False,
+        {"model": model, "messages": messages, "temperature": 0.0}, ensure_ascii=False,
     ).encode("utf-8")
     if len(body) > _MAX_REQUEST_BYTES:
         raise ModelError(f"{role} request exceeds 1 MiB")
@@ -262,7 +258,6 @@ def generate_if_enabled(
     role: str,
     prompt: str,
     *,
-    system: str | None = None,
     root: Path | str = ".",
     timeout: float = 60.0,
     _settings: RoleSettings | None = None,
@@ -271,4 +266,4 @@ def generate_if_enabled(
     settings = _settings if _settings is not None else role_settings(role, root=root)
     if not settings_enabled(settings):
         return None
-    return _complete(role, prompt, settings, system, 0.0, timeout)
+    return _complete(role, prompt, settings, timeout)

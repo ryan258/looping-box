@@ -246,7 +246,7 @@ def _run_supervisor_locked(
     needs_execution = False
     if not context_failed:
         try:
-            needs_execution = _execution_needs_context(root)
+            needs_execution = execution_needs_run(root)
         except SourceReingestRequired:
             if not _can_route(config, "context_builder", "execution_engine"):
                 raise  # Invalid evidence takes precedence over disabled routing.
@@ -577,10 +577,6 @@ def _changed_file_count(delta_paths: list[Path]) -> int:
             continue  # Intake owns quarantine/error classification; invalid data is never counted.
         count += sum(1 for change in delta["changes"] if not change["review_reasons"])
     return count
-
-
-def _execution_needs_context(root: Path) -> bool:
-    return execution_needs_run(root)
 
 
 def _oversized_artifact(

@@ -94,10 +94,6 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def parse_time(value: str) -> datetime:
-    return datetime.fromisoformat(value.replace("Z", "+00:00"))
-
-
 def read_pending_review_index(path: Path) -> dict[str, Any]:
     path = file_path(path)
     if not path.exists():

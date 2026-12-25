@@ -47,7 +47,6 @@ from .validation import ValidationError, validate_data, validate_policy
 STATE_SCHEMA = "looping-box.phase1.state.v1"
 DELTA_SCHEMA = "looping-box.phase1.delta.v1"
 REVIEW_PAYLOAD_SCHEMA = "looping-box.review-payload.v1"
-DEFAULT_MAX_FILE_BYTES = 1_000_000
 DEFAULT_SOP_PATH = "config/sops/phase1_ingestion.json"
 DEFAULT_STATE_PATH = "cache/state/phase1_state.json"
 
@@ -146,9 +145,7 @@ def _run_phase1_locked(
             return {}
         return {_review_event_key(event): index for index, event in enumerate(audit.events)}
 
-    allowed_extensions = {
-        extension.lower() for extension in sop.get("allowed_extensions", [".md", ".txt", ".json"])
-    }
+    allowed_extensions = {extension.lower() for extension in sop["allowed_extensions"]}
 
     changes: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
@@ -161,7 +158,7 @@ def _run_phase1_locked(
     input_prefix = _rel(root_path, resolved_input_dir) + "/"
     prior_present = set(state["present_paths"])
     scanned_paths: list[str] = []
-    for file_path in _iter_input_files(resolved_input_dir, root_path, allowed_extensions):
+    for file_path in source_files(resolved_input_dir, allowed_extensions):
         relative_path = _rel(root_path, file_path)
         scanned_paths.append(relative_path)
         change = _derive_change(file_path, relative_path, sop)
@@ -171,7 +168,7 @@ def _run_phase1_locked(
         processed = state["processed_files"].get(relative_path, {})
 
         if review_reasons:
-            review_id = _review_id([change])
+            review_id = _review_identity([change])
             prior_pending_id = processed.get("pending_review_release")
             last_released_review = processed.get("last_released_review")
             if prior_pending_id != review_id:
@@ -398,7 +395,7 @@ def _run_phase1_locked(
                     "changed": summary["changed"],
                     "skipped": summary["skipped"],
                     "gate": boundary_gate["status"],
-                    "review_ids": [_review_id([item]) for item in review_items],
+                    "review_ids": [_review_identity([item]) for item in review_items],
                     "released_review_ids": released_ids,
                     "warnings": [w["code"] + ":" + w["review_id"] for w in warnings],
                 },
@@ -547,15 +544,6 @@ def _read_state(path: Path, *, input_dir: str = "inbox", normalize: bool = True)
     return state if normalize else json.loads(raw)
 
 
-def _iter_input_files(
-    input_dir: Path, root: Path, allowed_extensions: set[str]
-) -> list[Path]:
-    # Resolve only the trusted root, never a source descendant. The source walker
-    # excludes links before examining their target type or entering directories.
-    relative = input_dir.relative_to(root).as_posix()
-    return source_files(_resolve_under_root(root, relative), allowed_extensions)
-
-
 def _has_processed(state: dict[str, Any], relative_path: str, content_hash: str) -> bool:
     processed_file = state["processed_files"].get(relative_path)
     if processed_file and processed_file.get("sha256") == content_hash:
@@ -646,7 +634,7 @@ def _build_boundary_gate(
     reasons: list[str] = []
     writes: list[tuple[Path, bytes]] = []
     retired_records: list[Path] = []
-    current_paths = {staging_dir / "reviews" / f"{_review_id([item])}.json" for item in review_items}
+    current_paths = {staging_dir / "reviews" / f"{_review_identity([item])}.json" for item in review_items}
     for reference in prior["reviews"]:
         path = _resolve_under_root(root, reference)
         if path in current_paths and not path.exists():
@@ -660,7 +648,7 @@ def _build_boundary_gate(
                 reasons.extend(payload["risk_reasons"])
 
     for item in review_items:
-        review_id = _review_id([item])
+        review_id = _review_identity([item])
         path = _file_path(staging_dir / "reviews" / f"{review_id}.json")
         action_class = classify_reasons(root, item["review_reasons"])
         previous = _read_review_payload(path) if path.exists() else None
@@ -800,7 +788,7 @@ def _undrafted_release(
                     queued, queued_order, held_after_release = approval, order, False
                 elif change["review_reasons"] and queued is not None:
                     held_after_release = True
-                    held_id = _review_id([change])
+                    held_id = _review_identity([change])
                     if held_id not in rejected:
                         rejected[held_id] = _decision_state(staging_dir, held_id)[0] == "rejected"
                     if rejected[held_id]:
@@ -944,10 +932,6 @@ def _archive_review_revision(
             if kind in ("approval", "rejection"):
                 retired_records.append(path)
     return writes, retired_records
-
-
-def _review_id(review_items: list[dict[str, Any]]) -> str:
-    return _review_identity(review_items)
 
 
 def _run_id(generated_at: str) -> str:
