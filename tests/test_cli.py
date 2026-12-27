@@ -1,3 +1,5 @@
+from __future__ import annotations  # Python 3.9 reads "str | None" only with this
+
 import contextlib
 import io
 import json
