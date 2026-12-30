@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shlex
 import sys
 from dataclasses import dataclass
@@ -41,7 +42,7 @@ from ._util import (
 from .action_policy import classify_reasons
 from .validation import ValidationError, validate_review_arguments
 from .paths import UnsafePathError, file_path, matching_files, read_validated
-from .phase1 import DEFAULT_SOP_PATH, DEFAULT_STATE_PATH, _archive_review_revision, _validated_sop
+from .phase1 import DEFAULT_SOP_PATH, DEFAULT_STATE_PATH, _archive_review_revision, _has_drafted_review, _validated_sop
 from .eligibility import current_source
 
 REVIEW_RECORD_SCHEMA = "looping-box.review-record.v2"
@@ -143,10 +144,17 @@ def _record_review_locked(
     payload = snapshot.payload
     if expected_payload_sha256 is not None and snapshot.sha256 != expected_payload_sha256:
         raise ValueError(f"review_payload_changed: {review_id}: inspect the current review and confirm again")
-    if _decision_state(root_path / "staging", review_id)[0] is not None:
-        raise ValueError(f"review_already_decided: {review_id}: inspect the existing signed decision")
-    directory = "approvals" if decision == "approved" else "rejections"
-    record_path = _resolve_under_root(root_path, f"staging/{directory}/{review_id}.json")
+    standing, _ = _decision_state(root_path / "staging", review_id)
+    if standing is not None:
+        previous, repaired = _finish_interrupted_decision(root_path, review_id, standing)
+        if standing == decision:
+            if repaired:
+                return previous
+            raise ValueError(f"review_already_decided: {review_id}: already {standing} on {previous['generated_at']}")
+        if standing == "approved":
+            _require_unreleased(root_path, payload, previous)
+    record_path, replaced_path = (_resolve_under_root(root_path, f"staging/{folder}/{review_id}.json") for folder in (
+        ("approvals", "rejections") if decision == "approved" else ("rejections", "approvals")))
     for path in (snapshot.path, _resolve_under_root(root_path, "staging/pending_review.json"), record_path,
                  _resolve_under_root(root_path, f"cache/verifiers/{review_id}.json")):
         _preflight_json(path)
@@ -169,7 +177,9 @@ def _record_review_locked(
                                  and check["status"] == "failed" for check in verifier["checks"])
             code = "review_source_changed" if source_changed else "review_verifier_failed"
             remedy = " Re-ingest the source and inspect the current review." if source_changed else ""
-            raise ValueError(f"{code}: {review_id}: verification failed. Inspect {verifier_result}.{remedy}")
+            said = "".join(f" {check['message']}." for check in verifier["checks"]
+                           if check["name"] == "model_review" and check["status"] == "failed")
+            raise ValueError(f"{code}: {review_id}: verification failed.{said} Inspect {verifier_result}.{remedy}")
     else:
         _preserve_previous_decision(root_path, snapshot.path)
     key = _review_key(create=True)
@@ -198,13 +208,38 @@ def _record_review_locked(
     _write_json(record_path, record)
     try:
         _append_review_audit(root_path, record)
+        replaced_path.unlink(missing_ok=True)  # its bytes are in staging/archive/
         _remove_from_pending_index(root_path, review_id)
     except (OSError, ValueError) as exc:
         raise ReviewDecisionIncomplete(
-            f"review_decision_recorded_incomplete: {decision} {review_id}; "
-            f"preserve the signed record and inspect review audit and pending evidence: {exc}"
+            f"review_decision_recorded_incomplete: {decision} {review_id}; the signed record is saved. "
+            f"Resolve this error, then repeat the same decision to finish it: {exc}"
         ) from exc
     return record
+
+
+def _finish_interrupted_decision(root: Path, review_id: str, decision: str) -> tuple[dict[str, Any], bool]:
+    """Return the verified standing record, logging it first if an interruption lost its audit line."""
+    reference = f"staging/{'approvals' if decision == 'approved' else 'rejections'}/{review_id}.json"
+    record = read_validated(_resolve_under_root(root, reference), "review_record")
+    if reference not in _missing_review_audit_events(root, _preflight_audit(root, "review")):
+        return record, False
+    # A late line can't prove when the decision was made relative to others, so it is marked:
+    # phase1 then orders this decision by its signed time instead of its place in the log.
+    _append_audit_event(root, "review", {**_review_audit_event(record), "logged_late": True})
+    _remove_from_pending_index(root, review_id)
+    return record, True
+
+
+def _require_unreleased(root: Path, payload: dict[str, Any], approval: dict[str, Any]) -> None:
+    """An approval can be taken back until its item is in a finished draft. The workers drop a queued item."""
+    review_id, source = payload["review_id"], payload["source_items"][0]["relative_path"]
+    if _has_drafted_review(root, source, {review_id}, since=approval["generated_at"]):
+        raise ValueError(
+            f"review_already_released: {review_id}: {source} already has a draft, so this approval can't be "
+            "taken back. To drop the draft, edit the note or move it out of the inbox, then run looping-box run "
+            f"--root {shlex.quote(str(root))}"
+        )
 
 
 def _preserve_previous_decision(root: Path, payload_path: Path) -> None:
@@ -298,6 +333,8 @@ def _model_review_check(root: Path, payload: dict[str, Any]) -> dict[str, str] |
     this only runs when MODEL_VERIFIER is configured, and can only add a failure.
     """
     if not model.is_enabled("verifier", root=root):
+        if model.inspect_settings(root).get("MODEL_VERIFIER") and (off := model.off_line(root)):
+            print(off, file=sys.stderr)
         return None
     if classify_reasons(root, payload.get("risk_reasons", [])) == "blocked":
         # Blocked items were held for credential/secret/production wording: the
@@ -322,12 +359,12 @@ def _model_review_check(root: Path, payload: dict[str, Any]) -> dict[str, str] |
         # Fail closed: a model verifier that errors must not let an approval
         # through. Route to a failed check so the operator triages it.
         return _check("model_review", False, f"model verifier error: {model.redact_error(exc, root=root)[:160]}")
-    passed = completion["text"].strip().upper().startswith("PASS")
-    return _check(
-        "model_review",
-        passed,
-        model.redact_error(f"{completion['model']}: {completion['text'].strip()}", root=root)[:200],
-    )
+    # Only the first line counts, and it must open with PASS once any formatting marks are off.
+    line = (completion["text"].strip().splitlines() or ["(nothing)"])[0]
+    line = "".join(char for char in line if char.isprintable())
+    passed = (re.match(r"[\W_]*PASS(?![A-Z0-9])", line, re.IGNORECASE)
+              and not re.search(r"(?<![A-Z0-9])FAIL(?![A-Z0-9])", line, re.IGNORECASE))
+    return _check("model_review", bool(passed), model.redact_error(f"{completion['model']} said: {line}", root=root)[:200])
 
 
 def _check(name: str, passed: bool, message: str) -> dict[str, str]:
@@ -385,6 +422,12 @@ def _find_review(root: Path, review_id: str) -> ReviewSnapshot:
     for snapshot in reviews:
         if snapshot.payload["review_id"] == review_id:
             return snapshot
+    # A decided item leaves the pending index; its payload stays in staging/reviews/. A change of mind
+    # that was cut off leaves the old record there too, no longer matching: that item can be decided again.
+    path = _resolve_under_root(root, f"staging/reviews/{review_id}.json")
+    if path.exists() and any(_decision_state(root / "staging", review_id)):
+        payload, sha256 = _read_review_payload_snapshot(path)
+        return ReviewSnapshot(payload, path, sha256)
     raise ValueError(f"unknown review: {review_id}")
 
 
@@ -436,6 +479,9 @@ def main() -> int:
                 action="store_true",
                 help="Allow approval for local drafting of a 'blocked' item (credentials, secrets, production).",
             )
+
+    for subparser in subparsers.choices.values():  # accept --root on either side of the subcommand
+        subparser.add_argument("--root", default=argparse.SUPPRESS, help="Project root.")
 
     args = parser.parse_args()
     try:
@@ -607,7 +653,7 @@ def _review_next(root: Path, approval_scope: str) -> int:
         print(f"reasons: {', '.join(payload['risk_reasons']) or 'none'}")
         print("\n".join(f"  | {line}" for line in excerpt.splitlines()[:12]) or "  (no excerpt)")
         choice = _ask("[a]pprove [r]eject [s]kip [q]uit: ")
-        if choice is None or choice.lower() == "q":
+        if choice is None or choice.lower() in {"q", "quit"}:
             break
         choice = choice.lower()
         if choice not in {"a", "r"}:
@@ -622,9 +668,11 @@ def _review_next(root: Path, approval_scope: str) -> int:
                 print("not confirmed; skipped.")
                 continue
         default_note = "Reviewed for local drafting" if decision == "approved" else "Not for drafting"
-        note = _ask(f"Note [{default_note}]: ")
-        if note is None:
+        note = _ask(f"Note [{default_note}], or [s]kip [q]uit: ")
+        if note is None or note.lower() in {"q", "quit"}:
             break
+        if note.lower() in {"s", "skip"}:
+            continue
         try:
             record = record_review(root, item["review_id"], decision, note=note or default_note, interactive=True,
                                    allow_blocked=decision == "approved" and action_class == "blocked",

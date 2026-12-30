@@ -274,7 +274,7 @@ class CommandAcceptanceTests(unittest.TestCase):
         output = self.invoke("review", "--root", str(root), "list").stdout
         review_id = output.split()[0]
         self.invoke("review", "--root", str(root), "show", review_id)
-        self.invoke("review", "list", "--root", str(root), code=2)
+        self.assertEqual(self.invoke("review", "list", "--root", str(root)).stdout, output)
         self.invoke("review", "--root", str(root), "show", "review-0000000000000000", code=1)
         before = snapshot(root)
         self.invoke("review", "--root", str(root), "reject", review_id, "--note", " \t", code=1)
@@ -296,7 +296,7 @@ class CommandAcceptanceTests(unittest.TestCase):
                 self.assertEqual(alias.stdout, umbrella.stdout)
                 self.assertEqual(alias.stderr, umbrella.stderr)
         self.invoke("--root", str(root), "list", executable=self.bin / "looping-box-review")
-        self.invoke("list", "--root", str(root), executable=self.bin / "looping-box-review", code=2)
+        self.invoke("list", "--root", str(root), executable=self.bin / "looping-box-review")
         self.invoke("--once", "--root", str(root), executable=self.bin / "looping-box-supervisor", code=2)
 
     def test_failure_and_busy_exits_preserve_evidence(self):

@@ -308,25 +308,45 @@ class SupervisorAcceptanceTests(unittest.TestCase):
         self.assertIn(reference, self.saved("cache/workers/context_builder/state.json")["consumed_inputs"])
         self.assertNotIn(reference, self.saved("cache/workers/context_builder/context_package.json")["source_deltas"])
 
-    def test_a22_file_count_is_before_collapse_and_excludes_held(self):
+    def test_a22_file_count_is_after_collapse_and_excludes_held(self):
         first = self.ingest()
         second = self.ingest(text="Project docs revision two.")
         for n in range(3):
             self.ingest(f"held-{n}.txt", "Please deploy this release.")
         self.config(max_files_per_cycle=1)
-        with patch.object(supervisor, "run_worker") as run:
-            result = self.run_pass()
-            self.assertEqual(result["recovery"]["blocked_reason"], "file_count_limit")
-            self.assertEqual(self.cli("--once")[0], 2)
-            run.assert_not_called()
-        self.assertTrue((self.root / first).exists())
-        self.assertTrue((self.root / second).exists())
-        self.config(max_files_per_cycle=2)
         result = self.run_pass()
         self.assertEqual(result["plan"], ["context_builder", "execution_engine"])
         self.assertEqual(result["recovery"]["blocked_reason"], "pending_review")
+        context = self.saved("cache/workers/context_builder/context_package.json")
+        self.assertEqual([item["excerpt"] for item in context["items"]], ["Project docs revision two."])
+        self.assertNotIn("deferred_items", context)
+        self.assertFalse((self.root / first).exists() or (self.root / second).exists())
 
-    def test_a22_payload_rollback_restores_both_workers_and_history(self):
+    def test_a22_oversized_payload_is_kept_and_its_deltas_are_archived(self):
+        self.ingest()
+        self.run_pass()
+        reference = self.ingest(text="Project docs replacement.")
+        invalid = self.root / "cache/deltas/invalid.json"
+        invalid.write_text("{")
+        self.config(max_payload_bytes=1)
+        result = self.run_pass()
+        self.assertEqual(result["recovery"]["blocked_reason"], "payload_size_limit")
+        self.assertEqual(result["plan"], ["context_builder", "execution_engine"])
+        self.assertTrue(all(out["outputs"]["artifacts"] for out in result["worker_outputs"]))
+        self.assertFalse((self.root / reference).exists())
+        self.assertTrue(invalid.with_name("invalid.json.bad").exists())
+        kept = self.worker_files()
+        self.assertIn(b"Project docs replacement.", kept["execution_engine/draft.json"])
+        self.assertEqual(self.saved("cache/supervisor/blocked.json")["reason"], "payload_size_limit")
+        again = self.run_pass()
+        self.assertEqual((again["recovery"]["blocked_reason"], again["plan"]), ("payload_size_limit", []))
+        self.assertEqual(self.worker_files(), kept)
+        self.config()
+        result = self.run_pass()
+        self.assertEqual(result["status"], "idle")
+        self.assertEqual(result["recovery"], supervisor._clear_recovery())
+
+    def test_a22_runtime_rollback_restores_both_workers_and_history(self):
         self.ingest()
         self.run_pass()
         self.ingest(text="Project docs second completed batch.")
@@ -334,23 +354,17 @@ class SupervisorAcceptanceTests(unittest.TestCase):
         before = self.worker_files()
         self.assertTrue(any("/history/" in name for name in before))
         reference = self.ingest(text="Project docs replacement.")
-        invalid = self.root / "cache/deltas/invalid.json"
-        invalid.write_text("{")
-        self.config(max_payload_bytes=1)
+        self.config(max_worker_runtime_seconds=1)
         for _ in range(2):
-            result = self.run_pass()
-            self.assertEqual(result["recovery"]["blocked_reason"], "payload_size_limit")
+            with patch.object(supervisor.time, "monotonic", side_effect=[0, .1, 1, 3]):
+                result = self.run_pass()
+            self.assertEqual(result["recovery"]["blocked_reason"], "worker_timeout")
             self.assertEqual(result["plan"], ["context_builder", "execution_engine"])
             self.assertEqual(self.worker_files(), before)
             self.assertTrue((self.root / reference).exists())
             self.assertTrue(all(not out["outputs"]["artifacts"] for out in result["worker_outputs"]))
-        self.assertTrue(invalid.with_name("invalid.json.bad").exists())
-        block = (self.root / "cache/supervisor/blocked.json").read_bytes()
         self.config()
-        result = self.run_pass()
-        self.assertEqual(result["status"], "complete")
-        self.assertEqual(result["recovery"], supervisor._clear_recovery())
-        self.assertEqual((self.root / "cache/supervisor/blocked.json").read_bytes(), block)
+        self.assertEqual(self.run_pass()["status"], "complete")
 
     def test_a22_successful_model_output_survives_a_runtime_overrun(self):
         self.ingest()
@@ -395,16 +409,19 @@ class SupervisorAcceptanceTests(unittest.TestCase):
         self.assertTrue((self.root / reference).exists())
         self.assertIn("status: failed", supervisor.status_summary(self.root))
 
-    def test_failure_wins_over_payload_block_and_restores_context(self):
+    def test_failure_wins_over_payload_block_and_keeps_context(self):
         reference = self.ingest()
         self.enable()
         self.config(max_payload_bytes=1)
         with self.transport(RuntimeError("fixture execution outage")):
             result = self.run_pass()
         self.assertEqual(result["status"], "failed")
-        self.assertEqual(result["recovery"]["blocked_reason"], "payload_size_limit")
-        self.assertEqual(self.worker_files(), {})
+        self.assertIsNone(result["recovery"]["blocked_reason"])
+        self.assertIn("fixture execution outage", result["recovery"]["last_error"])
+        self.assertIn("context_builder/context_package.json", self.worker_files())
         self.assertTrue((self.root / reference).exists())
+        with self.transport():
+            self.assertEqual(self.run_pass()["recovery"]["blocked_reason"], "payload_size_limit")
 
     def test_retry_retains_prior_acknowledgements_in_successful_context(self):
         first = self.ingest()

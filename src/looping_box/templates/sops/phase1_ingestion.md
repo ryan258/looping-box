@@ -33,7 +33,8 @@ still cause disk reads. A changing oversized stream fails `input_changed`.
 Apply the gate before deduplication. An undecided held identity remains held each
 pass and is not marked processed. Identical risky bytes at another path require
 a separate review. Ungated unchanged path/hash or already processed nonempty
-content is skipped; empty files deduplicate only by path.
+content is skipped; empty files deduplicate only by path. A clean source that leaves
+its path or changes is forgotten, so a renamed, restored or reverted one is new again.
 
 Emit a delta for every completed scan with at least one supported input or a
 tracked removal, including all-skipped scans. Record `scanned_paths` and
@@ -50,11 +51,11 @@ nonblank note; approval normally requires a terminal confirmation. Blocked needs
 integrity are checked before approval. Signed records bind the payload hash.
 
 Approval permits drafting only and releases the current path/hash only if not
-already processed there. A later policy re-gate of processed bytes does not force
+already processed there. An approved source that leaves and returns is held again. A later policy re-gate of processed bytes does not force
 redrafting. Rejection skips that held identity. Changed bytes are a new identity.
 
 Re-ingest after deliberate source edits/removals. Pending references are rebuilt
 from current held inputs while historical payloads/decisions remain. Do not delete
 the pending index as a reset: missing index with existing payloads is unavailable
 evidence, and invalid payloads fail visibly. See `docs/RECOVERY.md` in the project
-documentation. CLI review root flags precede the subcommand.
+documentation.

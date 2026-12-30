@@ -690,6 +690,7 @@ class FreshnessAcceptanceTests(unittest.TestCase):
             with self.transport(content): output = self.run_worker("execution_engine")
             self.assertEqual(output["status"], "failed")
             self.assertEqual(output["errors"][0]["code"], "model_error")
+            self.assertRegex(output["errors"][0]["message"], "paid for.*sends it again.*MODEL_EXECUTION_ENGINE")
             self.assertEqual(self.saved(), prior)
             self.assertEqual(len(self.calls), 1)
         self.calls.clear()

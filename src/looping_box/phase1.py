@@ -5,6 +5,7 @@ import codecs
 import hashlib
 import json
 import os
+import shlex
 import sys
 from collections import defaultdict
 from collections.abc import Callable, Iterator
@@ -157,11 +158,15 @@ def _run_phase1_locked(
 
     input_prefix = _rel(root_path, resolved_input_dir) + "/"
     prior_present = set(state["present_paths"])
-    scanned_paths: list[str] = []
-    for file_path in source_files(resolved_input_dir, allowed_extensions):
-        relative_path = _rel(root_path, file_path)
-        scanned_paths.append(relative_path)
-        change = _derive_change(file_path, relative_path, sop)
+    sources = [(_rel(root_path, path), path) for path in source_files(resolved_input_dir, allowed_extensions)]
+    scanned_paths = [relative_path for relative_path, _ in sources]
+    scanned_set = set(scanned_paths)
+    removed_paths = sorted(path for path in prior_present if path.startswith(input_prefix) and path not in scanned_set)
+    scanned = [_derive_change(file_path, relative_path, sop) for relative_path, file_path in sources]
+    # Before deciding anything: a note that was renamed, edited, reverted or swapped is new again where it is now.
+    _forget_outdated(state, input_prefix, {change["relative_path"]: change["sha256"] for change in scanned})
+    for change in scanned:
+        relative_path = change["relative_path"]
         content_hash, size_bytes, review_reasons = (
             change["sha256"], change["size_bytes"], change["review_reasons"]
         )
@@ -180,7 +185,8 @@ def _run_phase1_locked(
                 action_class = classify_reasons(root_path, review_reasons)
                 approval_sop = payload.get("source_sop", {}).get("path", DEFAULT_SOP_PATH)
                 if (approval_sop != sop_reference or action_class == "forbidden"
-                        or not _review_matches(payload, change, action_class)):
+                        or not _review_matches(payload, change, action_class)
+                        or (same_bytes and relative_path not in prior_present)):  # used once, then the note left
                     stale_approvals.add(review_id)
                     decision = None
             # An explicit null records cancellation. An absent field is legacy state.
@@ -202,7 +208,9 @@ def _run_phase1_locked(
                             or (is_canonical_delta_dir and undrafted.directory != selected_delta_directory)):
                         # Carry an undrafted release through a review revision or a queue change.
                         processed["pending_review_release"] = review_id
-            release_due = not same_bytes or processed.get("pending_review_release") == review_id
+            release_due = (not same_bytes or processed.get("pending_review_release") == review_id
+                           or (decision == "approved" and _newly_approved(
+                               root_path, resolved_staging_dir, retained_history, change, review_id, processed)))
             if (decision == "approved" and release_due
                     and _approval_superseded(resolved_staging_dir, review_id, change, review_audit_order)):
                 # A deferred release does not carry authority past a newer signed veto.
@@ -245,6 +253,8 @@ def _run_phase1_locked(
                         "message": "a decision record exists but did not verify "
                         f"(edited, forged, or signed with a different key); {_key_status()}",
                     })
+            if not same_bytes:  # these words replaced the reviewed ones, so changing them back is a change too
+                state["processed_files"].pop(relative_path, None)
             changes.append(change)
             review_items.append(change)
             # Pending-review files are NOT recorded as processed: a file that
@@ -269,8 +279,6 @@ def _run_phase1_locked(
         changes.append(change)
         _record_processed(state, relative_path, content_hash, size_bytes, generated_at)
 
-    scanned_set = set(scanned_paths)
-    removed_paths = sorted(path for path in prior_present if path.startswith(input_prefix) and path not in scanned_set)
     state["present_paths"] = sorted({path for path in prior_present if not path.startswith(input_prefix)} | scanned_set)
     for path in removed_paths:
         processed = state["processed_files"].get(path, {})
@@ -580,6 +588,20 @@ def _record_processed(
         )
 
 
+def _forget_outdated(state: dict[str, Any], input_prefix: str, current: dict[str, str]) -> None:
+    """Drop entries whose note is gone or reads differently now, and every hash no entry still vouches for.
+
+    Reviewed notes keep theirs: a decision is used once.
+    """
+    outdated = {path for path, processed in state["processed_files"].items()
+                if path.startswith(input_prefix) and processed["sha256"] != current.get(path)
+                and "last_released_review" not in processed and "pending_review_release" not in processed}
+    for path in outdated:
+        del state["processed_files"][path]
+    known = {processed["sha256"] for processed in state["processed_files"].values()}
+    state["processed_hashes"] = {digest: seen for digest, seen in state["processed_hashes"].items() if digest in known}
+
+
 def _record_run(
     state: dict[str, Any],
     generated_at: str,
@@ -755,6 +777,25 @@ def _approval_superseded(
     return False
 
 
+def _newly_approved(
+    root: Path, staging_dir: Path, history: Callable[[], _RetainedHistory], item: dict[str, Any], review_id: str,
+    processed: dict[str, Any],
+) -> bool:
+    """A yes that replaced a no still owes a draft: it is newer than the last scan and any release of these bytes."""
+    approved_at = read_validated(staging_dir / "approvals" / f"{review_id}.json", "review_record")["generated_at"]
+    if approved_at < processed["processed_at"] or history().unavailable:
+        return False
+    reference = item["relative_path"]
+    events = history().events.get(reference, ())
+    returned_after = max((event.order[0] for event in events if event.removed), default="")
+    eligible = [(event.order[0], change.get("approved_review"))
+                for event in events if event.order[0] > returned_after for change in event.changes
+                if change["sha256"] == item["sha256"] and not change["review_reasons"]]
+    if any(released_as is None or released_at >= approved_at for released_at, released_as in eligible):
+        return False  # drafted as an ordinary note before the gate changed, or this yes was already used
+    return not _has_drafted_review(root, reference, {released_as for _, released_as in eligible}, since=returned_after)
+
+
 def _undrafted_release(
     root: Path, staging_dir: Path, history: _RetainedHistory, item: dict[str, Any], last_released_review: str | None,
 ) -> _UndraftedRelease | None:
@@ -865,7 +906,7 @@ def _retained_deltas(root: Path, delta_dirs: set[str], *, pattern: str = "*.json
                     yield delta
 
 
-def _has_drafted_review(root: Path, reference: str, review_ids: set[str]) -> bool:
+def _has_drafted_review(root: Path, reference: str, review_ids: set[str], *, since: str = "") -> bool:
     directory = _resolve_under_root(root, "cache/workers/execution_engine")
     history = directory_path(directory / "history")
     try:
@@ -881,6 +922,7 @@ def _has_drafted_review(root: Path, reference: str, review_ids: set[str]) -> boo
             raise
         if (any(item.get("approved_review") in review_ids and item["relative_path"] == reference
                 for item in draft["items"])
+                and draft["generated_at"] >= since
                 and (path != directory / "draft.json" or _committed_execution_draft(directory, draft, raw))):
             return True
     return False
@@ -953,7 +995,19 @@ def _unique_run_id(delta_dir: Path, base: str, reserved_names: set[str]) -> str:
     return f"{base}-{highest + 1}" if highest else base
 
 
-def main() -> int:
+def _ignored_line(root: Path, input_dir: str, sop_path: str) -> str | None:
+    """Name the visible inbox files that no pass will read, such as TextEdit's .rtf."""
+    allowed = _validated_sop(root, _resolve_under_root(root, sop_path))["allowed_extensions"]
+    ignored = source_files(_resolve_under_root(root, input_dir), {item.lower() for item in allowed}, unreadable=True)
+    if not ignored:
+        return None
+    kinds = ", ".join(sorted({path.suffix.lower() for path in ignored} - {""})
+                      + ["no extension"] * any(not path.suffix for path in ignored))
+    return (f"ignored: {len(ignored)} file{'s' * (len(ignored) != 1)} ({kinds}); "
+            f"only {' '.join(allowed)} are read")
+
+
+def main(*, show_next: bool = True) -> int:
     parser = argparse.ArgumentParser(description="Run one Phase 1 local ingestion pass.")
     parser.add_argument(
         "--root",
@@ -989,6 +1043,7 @@ def main() -> int:
             delta_dir=args.delta_dir,
             staging_dir=args.staging_dir,
         )
+        ignored = _ignored_line(args.root, args.input_dir, args.sop)
     except RuntimeError as exc:  # another phase1/supervisor/review holds the lock
         print(f"busy: {exc}", file=sys.stderr)
         return 1
@@ -1006,12 +1061,16 @@ def main() -> int:
         f"{delta['summary']['skipped']} skipped, "
         f"review={delta['boundary_gate']['status']}"
     )
+    if ignored:
+        print(ignored)
     for warning in delta.get("warnings", []):
         print(f"warning: {warning['relative_path']}: {warning['message']}", file=sys.stderr)
     if delta["boundary_gate"]["status"] == "pending_review":
         bell = "\a" if sys.stdout.isatty() else ""  # no control chars in pipes/logs
         print(f"{bell}BOUNDARY GATE: review required before outward action.")
         print(f"payload: {delta['boundary_gate']['payload']}")
+        if show_next:  # `run` prints its own after the supervisor pass
+            print(f"Next: looping-box review next --root {shlex.quote(str(args.root))}")
     return 0
 
 

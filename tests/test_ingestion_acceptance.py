@@ -599,7 +599,8 @@ class IngestionAcceptanceTests(unittest.TestCase):
                     current_id = review.list_reviews(root)[0]["review_id"]
                 review.record_review(root, current_id, "approved", note="Current approval", now=STAMP)
                 released = phase1.run_phase1(root, now=STAMP)
-                expected = earlier_run in {"queued", "held_archived"}
+                # "removed": the old approval left with the note, and this new one drafts it.
+                expected = earlier_run in {"queued", "held_archived", "removed"}
                 self.assertEqual([item["approved_review"] for item in released["changes"]],
                                  [current_id] if expected else [])
                 self.assertEqual(supervisor.run_supervisor(root, now=STAMP)["status"], "complete")

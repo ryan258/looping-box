@@ -26,6 +26,8 @@ Finding = tuple[str, str, str]  # (level: ok|warn|fail, message, remedy)
 
 _STATE_WARN_HASHES = 5000
 _ARCHIVE_WARN_DELTAS = 1000
+_KEY_COPY = ("No backup includes the key file: keep a copy off this Mac, "
+             "because past decisions can't be verified without it")
 
 
 def _files(directory: Path, pattern: str) -> list[Path]:
@@ -150,9 +152,9 @@ def run_doctor(root: Path | str, *, shown_root: Path | str | None = None) -> lis
             if decisions:
                 fail(key_line, "restore the existing decision key; do not replace it to bypass verification")
             else:
-                warn(key_line, "no usable key yet; a private key is created on the first decision")
+                warn(key_line, "no usable key yet; a private key is created on the first decision. " + _KEY_COPY)
         else:
-            ok(key_line)
+            ok(key_line if os.environ.get("LOOPING_BOX_REVIEW_KEY") else f"{key_line}. {_KEY_COPY}")
     except UnsafePathError:
         raise
     except (OSError, ValueError) as exc:
@@ -162,11 +164,14 @@ def run_doctor(root: Path | str, *, shown_root: Path | str | None = None) -> lis
         if env_file.exists() and os.name == "posix" and env_file.stat().st_mode & 0o077:
             warn(".env has group/other permissions", "chmod 600 .env")
         settings = model.inspect_settings(root_path)
+        model.output_limit(settings)
         base_url = settings.get("OPENROUTER_BASE_URL", model.DEFAULT_BASE_URL)
         enabled = [role for role in ("context_builder", "execution_engine", "verifier")
                    if settings.get("MODEL_" + role.upper())
                    and (settings.get("OPENROUTER_API_KEY") or model.is_local(base_url))]
         ok(f"model roles enabled: {', '.join(enabled)}" if enabled else "model roles: none (fully offline)")
+        if off := model.off_line(root_path):
+            ok(off)
         endpoint = model.parse_base_url(base_url)
         if endpoint.scheme != "https" and model.is_local(base_url):
             ok("local HTTP model endpoint configured; traffic stays on this machine (not contacted)")
@@ -189,7 +194,12 @@ def run_doctor(root: Path | str, *, shown_root: Path | str | None = None) -> lis
         else:
             ok(f"audit logs intact ({len(logs)} file(s))")
         for reference in missing_review_audit_events(root_path, logs.get("review.jsonl")):
-            fail(f"audit_incomplete: missing review event for {reference}", "preserve and inspect the decision and review audit log")
+            folder, name = Path(reference).parts[-2:]
+            verb = {"approvals": "approve", "rejections": "reject"}.get(folder)
+            fail(f"audit_incomplete: missing review event for {reference}",
+                 "preserve and inspect the decision and review audit log" if verb is None else
+                 f"repeat the decision to write its missing line: looping-box review {verb} {Path(name).stem} "
+                 f"--root {root_arg} --note 'Finish logging'")
         targets = set(paths)
         targets.update(root_path / "logs/transactions" / f"{name}.jsonl" for name in ("phase1", "supervisor", "review"))
         for path in sorted(targets):

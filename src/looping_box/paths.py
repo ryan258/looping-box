@@ -164,8 +164,11 @@ def tree_entries(directory: Path) -> list[Path]:
     return entries
 
 
-def source_files(directory: Path, extensions: set[str]) -> list[Path]:
-    """Skip source symlinks (including directory links), hidden and special files."""
+def source_files(directory: Path, extensions: set[str], *, unreadable: bool = False) -> list[Path]:
+    """Skip source symlinks (including directory links), hidden and special files.
+
+    `unreadable` lists the visible files whose type is not in `extensions` instead.
+    """
     directory = directory_path(directory)
     if not directory.exists():
         return []
@@ -180,9 +183,13 @@ def source_files(directory: Path, extensions: set[str]) -> list[Path]:
                             if not name.startswith(".") and not (parent / name).is_symlink())
         for name in sorted(names):
             candidate = parent / name
-            if name.startswith(".") or candidate.is_symlink() or candidate.suffix.lower() not in extensions:
+            if (name.startswith(".") or candidate.is_symlink()
+                    or (candidate.suffix.lower() in extensions) == unreadable):
                 continue
             if stat.S_ISREG(candidate.lstat().st_mode):
+                if unreadable:  # only counted, never opened or stored: any name is fine
+                    files.append(candidate)
+                    continue
                 relative = candidate.relative_to(directory).as_posix()
                 try:
                     _relative_reference(relative)

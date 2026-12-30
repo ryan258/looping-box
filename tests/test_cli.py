@@ -700,9 +700,12 @@ class CompletionTests(_IsolatedCliTest):
             for sub in ("show", "approve", "reject"):
                 self.assertEqual(self._complete(script, lb, "review", "--root", str(root), sub, ""), [item["review_id"]])
             self.assertEqual(self._complete(script, lb, "review", "--root", str(root), "approve", "--"),
-                             ["--note", "--allow-blocked"])
+                             ["--root", "--note", "--allow-blocked"])
             self.assertEqual(self._complete(script, lb, "review", "--root", str(root), "reject", item["review_id"], ""),
-                             ["--note"])
+                             ["--root", "--note"])
+            self.assertEqual(self._complete(script, lb, "review", "next", "--"), ["--root"])
+            self.assertEqual(self._complete(script, lb, "review", "show", "--root", str(root), ""), [item["review_id"]])
+            self.assertEqual(self._complete(script, lb, "reset", "--"), ["--root", "--yes"])
             before = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
             self.assertEqual(self._complete(script, lb, "review", "--root", str(root), "show", "review-"), [item["review_id"]])
             self.assertEqual(before, {path: path.read_bytes() for path in root.rglob("*") if path.is_file()})
@@ -802,13 +805,13 @@ class NextStepTests(_IsolatedCliTest):
         with tempfile.TemporaryDirectory() as tmp:
             root = self._held(tmp)
             [item] = json.loads(_run("review", "--root", str(root), "list", "--json")[1])
-            self.assertIn("approve|reject", _run("status", "--root", str(root))[1])  # still pending: decide
+            self.assertIn("Next: looping-box review next", _run("status", "--root", str(root))[1])  # still pending: decide
             with patch.dict(os.environ, {"LOOPING_BOX_ALLOW_NONINTERACTIVE": "1"}):
                 self.assertEqual(_run("review", "--root", str(root), "approve", item["review_id"], "--note", "ok")[0], 0)
             code, text = _run("status", "--root", str(root))
             self.assertEqual(code, 0)
             self.assertIn("pending reviews: 0", text)
-            self.assertNotIn("approve|reject", text)
+            self.assertNotIn("review next", text)
             self.assertTrue(text.endswith(f"Next: looping-box run --root {root}\n"), text)
             self.assertEqual(json.loads(_run("status", "--root", str(root), "--json")[1])["next"],
                              f"looping-box run --root {root}")
@@ -931,7 +934,7 @@ class NextStepTests(_IsolatedCliTest):
         self._assert_next(root, ["supervisor", "--once"], 1, "$.model_timeout_seconds: must be > 0",
                           f"fix model configuration/provider availability, then run {supervise}")
 
-        for kind, limits in (("count", {"max_files_per_cycle": 1}), ("payload", {"max_payload_bytes": 10}),
+        for kind, limits in (("payload", {"max_payload_bytes": 10}),
                              ("timeout", {"max_worker_runtime_seconds": 1e-9})):
             root, ingest, supervise = workspace(kind, **limits)
             (root / "inbox/more.txt").write_text("Project docs: a second note.")

@@ -18,7 +18,7 @@ USAGE = """usage: looping-box <command> [args]
                         the notes profile holds fewer everyday words
   run [--root R] [--json]  ingest the inbox, then one supervisor pass (what ./startday.sh does)
   status [--json]       supervisor status, including live pending reviews
-  review [--root R] <sub>  list | next | show | approve | reject | key | audit
+  review <sub> [--root R]  list | next | show | approve | reject | key | audit
                            Approval makes the item eligible for local drafting only.
   worker <id>           run one worker pass (context_builder | execution_engine)
   gate [--root R] explain FILE | eval DIR
@@ -29,6 +29,8 @@ USAGE = """usage: looping-box <command> [args]
   anchor [--to FILE | --check FILE]  record or check audit-chain heads outside the workspace
   doctor [--json]       read-only health check with remedies
   report [--since D] [--json]  audit logs and decisions as one markdown summary
+  reset [--yes]         delete what runs made (note copies, drafts, decisions, logs), never the
+                        inbox, config or review key; without --yes it only shows what would go
   phase1, supervisor    low-level entry points (same flags as looping-box-phase1 / -supervisor)
   completion zsh|bash   print a shell completion script: eval "$(looping-box completion zsh)"
   --version             print the installed version
@@ -46,6 +48,7 @@ _TOOLS: dict[str, Callable[[], int]] = {
     "doctor": doctor.main,
     "report": report.main,
     "init": scaffold.main,
+    "reset": scaffold.reset_main,
     "gate": gate.main,
     **{name: (lambda name=name: bundle.main(name)) for name in ("export", "backup", "verify", "restore", "anchor")},
 }
@@ -77,10 +80,11 @@ _COMPLETION = r"""_looping_box() {
         --root|--note|--since|--out|--to|--check|--input-dir|--sop|--state|--delta-dir|--staging-dir) return 0 ;;
     esac
     case "$cmd" in
-        "") words="init run status review worker gate export backup restore verify anchor doctor report phase1 supervisor completion --help --version" ;;
+        "") words="init run status review worker gate export backup restore verify anchor doctor report reset phase1 supervisor completion --help --version" ;;
         init) words="--profile" ;;
         run|status|doctor) words="--root --json" ;;
         report) words="--root --since --json" ;;
+        reset) words="--root --yes" ;;
         worker) words="--root --dry-run"; [ -n "$sub" ] || words="context_builder execution_engine $words" ;;
         gate) [ -n "$sub" ] || words="--root explain eval" ;;
         export|backup) words="--root --out" ;;
@@ -91,9 +95,10 @@ _COMPLETION = r"""_looping_box() {
         review)
             case "$sub" in
                 "") words="--root list next show approve reject key audit" ;;
-                list) words="--json" ;;
-                approve) words="--note --allow-blocked" ;;
-                reject) words="--note" ;;
+                list) words="--root --json" ;;
+                next|show|key|audit) words="--root" ;;
+                approve) words="--root --note --allow-blocked" ;;
+                reject) words="--root --note" ;;
             esac
             case "$sub:$id:$cur" in
                 show::*|approve::[!-]*|approve::|reject::[!-]*|reject::)
@@ -140,7 +145,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         # --json: stdout carries only the final summary, and only when the pass finished (exit 0 or 2).
         with contextlib.redirect_stdout(sys.stderr if known.json else sys.stdout):
-            code = _call("phase1", phase1.main, ["--root", root])
+            code = _call("phase1", lambda: phase1.main(show_next=False), ["--root", root])
             if not code:
                 code = _call("supervisor", supervisor.main, ["--root", root, "--once"])
         if known.json and code != 1:

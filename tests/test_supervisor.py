@@ -194,7 +194,7 @@ class SupervisorTests(unittest.TestCase):
             self.assertTrue((root / "cache" / "workers" / "context_builder" / "context_package.json").exists())
             self.assertFalse((root / "cache" / "workers" / "execution_engine" / "draft.json").exists())
 
-    def test_file_count_limit_writes_blocked_recovery_payload(self):
+    def test_file_count_limit_drafts_the_first_batch_and_keeps_the_rest_waiting(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             _make_sop(root)
@@ -209,12 +209,17 @@ class SupervisorTests(unittest.TestCase):
 
             result = run_supervisor(root, now="2026-06-24T12:01:00Z")
 
-            self.assertEqual(result["status"], "blocked")
-            self.assertEqual(result["recovery"]["blocked_reason"], "file_count_limit")
-            self.assertTrue((root / "cache" / "supervisor" / "blocked.json").exists())
-            self.assertFalse(
-                (root / "cache" / "workers" / "context_builder" / "context_package.json").exists()
-            )
+            self.assertEqual(result["status"], "complete")
+            package = root / "cache" / "workers" / "context_builder" / "context_package.json"
+            context = json.loads(package.read_text())
+            self.assertEqual([item["relative_path"] for item in context["items"]], ["inbox/a.md"])
+            self.assertEqual([item["relative_path"] for item in context["deferred_items"]], ["inbox/b.md"])
+
+            self.assertEqual(run_supervisor(root, now="2026-06-24T12:02:00Z")["status"], "complete")
+            context = json.loads(package.read_text())
+            self.assertEqual([item["relative_path"] for item in context["items"]], ["inbox/b.md"])
+            self.assertNotIn("deferred_items", context)
+            self.assertEqual(run_supervisor(root, now="2026-06-24T12:03:00Z")["status"], "idle")
 
     def test_payload_size_limit_stays_blocked_until_config_is_raised(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -238,7 +243,7 @@ class SupervisorTests(unittest.TestCase):
                 json.dumps({**supervisor.DEFAULT_CONFIG, "max_payload_bytes": 65536}) + "\n", encoding="utf-8"
             )
             third = run_supervisor(root, now="2026-06-24T12:03:00Z")
-            self.assertEqual(third["status"], "complete")
+            self.assertEqual(third["status"], "idle")  # the draft was kept, so there is nothing to redo
 
             summary = status_summary(root)
             self.assertIn("clear", summary)
@@ -261,7 +266,7 @@ class SupervisorTests(unittest.TestCase):
             self.assertNotIn("./startday.sh", summary)
             self.assertNotIn("source file", summary)
 
-    def test_payload_size_limit_rolls_back_worker_artifacts(self):
+    def test_payload_size_limit_keeps_worker_artifacts(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             _make_sop(root)
@@ -275,12 +280,10 @@ class SupervisorTests(unittest.TestCase):
 
             self.assertEqual(result["status"], "blocked")
             self.assertEqual(result["recovery"]["blocked_reason"], "payload_size_limit")
-            self.assertFalse(
-                (root / "cache" / "workers" / "context_builder" / "context_package.json").exists()
-            )
-            self.assertFalse(
-                (root / "cache" / "workers" / "context_builder" / "last_output.json").exists()
-            )
+            self.assertTrue((root / "cache" / "workers" / "context_builder" / "context_package.json").exists())
+            self.assertTrue((root / "cache" / "workers" / "execution_engine" / "draft.md").exists())
+            blocked = json.loads((root / "cache" / "supervisor" / "blocked.json").read_text())
+            self.assertIn("max_payload_bytes is 1", blocked["message"])
 
     def test_worker_timeout_stays_blocked_until_config_is_raised(self):
         with tempfile.TemporaryDirectory() as tmp:

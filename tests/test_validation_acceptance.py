@@ -512,7 +512,7 @@ class BoundaryTests(unittest.TestCase):
             for line in path.read_text().splitlines():
                 validate_data(json.loads(line), "audit_event", str(path))
         limits = fixtures()["super_loop"]
-        limits["max_files_per_cycle"] = 1
+        limits["max_payload_bytes"] = 1
         self.write("config/super_loop.json", limits)
         for name in ("one", "two"):
             (self.root / f"inbox/{name}.md").write_text(name)

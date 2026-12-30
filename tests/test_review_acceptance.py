@@ -307,6 +307,8 @@ class ReviewAcceptanceTests(unittest.TestCase):
         self.assertEqual(index.read_bytes(), before)
         self.assertEqual(_util.decision_state(root / "staging", rid), ("approved", False))
         signed = record.read_bytes()
+        self.assertEqual(self.decide(root, rid), json.loads(signed))  # finishes the interrupted decision
+        self.assertFalse(report.report_result(root).failed)
         with self.assertRaisesRegex(ValueError, "review_already_decided"):
             self.decide(root, rid)
         with self.assertRaisesRegex(ValueError, "review_already_decided"):

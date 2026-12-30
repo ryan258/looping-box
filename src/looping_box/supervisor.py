@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from . import model
 from ._util import (
     append_audit as _append_audit_event,
     default_root as _default_root,
@@ -29,6 +30,7 @@ from .paths import UnsafePathError, contained_path, directory_path, file_path, r
 from .phase1 import _validated_sop
 from .review import list_reviews
 from .worker import (
+    context_needs_rebuild,
     _delta_keeps_blocked_inputs,
     _validate_existing_worker_artifacts,
     _validated_delta,
@@ -122,10 +124,20 @@ def _next_action(reason: str, root: Path | None = None) -> str:
     if root is not None:
         reason = reason.replace(str(root), "")
     reason = " ".join(word for word in reason.split() if "/" not in word)
+    if "state_incomplete" in reason:
+        return f"run it again (a finished draft is reused): looping-box run{flag}"
     if "source_reingest_required" in reason:
         return f"ingest the changed source with looping-box phase1{flag}, then run {supervise}"
     if "review_state_unavailable" in reason:  # REV-02: ingestion is the reconciliation operation
         return f"rebuild the review index by ingesting with looping-box phase1{flag}, then run {supervise}"
+    if "MODEL_MAX_TOKENS must be" in reason:
+        return f"correct MODEL_MAX_TOKENS in .env, then run looping-box run{flag}"
+    if "MODEL_MAX_TOKENS" in reason or "512 KiB" in reason:
+        ways = [way for way, helps in (("raise MODEL_MAX_TOKENS in .env", "MODEL_MAX_TOKENS" in reason),
+                                       ("lower max_files_per_cycle in config/super_loop.json", "batch" in reason)) if helps]
+        return f"{' or '.join(ways)}, then run looping-box run{flag}"
+    if "model" in reason and "timed out" in reason:
+        return f"raise model_timeout_seconds or lower max_files_per_cycle in config/super_loop.json, then run looping-box run{flag}"
     if "model" in reason:
         return f"fix model configuration/provider availability, then run {supervise}"
     if "routing_disabled" in reason:
@@ -149,7 +161,7 @@ def status_data(root: Path | str) -> dict[str, Any]:
     data = {"status": "clear", "root": str(root_path), "last_run_at": state.get("last_run_at") or None,
             "last_run": state["runs"][-1] if state.get("runs") else None, "pending_reviews": len(pending),
             "unverifiable_decisions": sum(bool(review.get("unverifiable_decision")) for review in pending),
-            "error": None, "pending": None, "next": run_step}
+            "error": None, "pending": None, "reason": None, "waiting_notes": waiting_count(root_path), "next": run_step}
     if recovery.get("last_error"):
         data.update(status="failed", error=recovery["last_error"], next=_next_action(recovery["last_error"], root_path))
     elif recovery.get("operator_action_required"):
@@ -159,14 +171,24 @@ def status_data(root: Path | str) -> dict[str, Any]:
         elif not pending:  # every review is decided; the next pass ingests the decisions
             next_step = run_step
         else:
-            next_step = (f"inspect/decide pending reviews (looping-box review --root {root_arg} approve|reject), "
-                         "or deliberately edit/remove source then ingest")
-        data.update(status="operator action required", next=next_step,
+            next_step = f"looping-box review next --root {root_arg}"
+        data.update(status="operator action required", next=next_step, reason=_block_message(root_path, reason),
                     pending=recovery.get("pending_review_payload") or "cache/supervisor/blocked.json")
     elif pending:
-        data.update(status="operator action required",
-                    next="inspect/decide each pending review, or deliberately edit/remove source then ingest")
+        data.update(status="operator action required", next=f"looping-box review next --root {root_arg}")
     return data
+
+
+def _block_message(root: Path, reason: str) -> str | None:
+    """The saved sentence behind a limit or routing block; a pending review needs none."""
+    if reason not in _RESOURCE_LIMIT_REASONS and reason != "routing_disabled":
+        return None
+    path = file_path(_resolve_under_root(root, "cache/supervisor/blocked.json"))
+    return read_validated(path, "supervisor_blocked")["message"] if path.exists() else None
+
+
+def _waiting_line(count: int) -> list[str]:
+    return [f"waiting: {count} note(s) for the next run (max_files_per_cycle in config/super_loop.json)"] if count else []
 
 
 def status_summary(root: Path | str) -> str:
@@ -177,6 +199,9 @@ def status_summary(root: Path | str) -> str:
         lines.append(f"error: {data['error']}")
     if data["pending"] is not None:
         lines.append(f"pending: {data['pending']}")
+    if data["reason"] is not None:
+        lines.append(f"reason: {data['reason']}")
+    lines += _waiting_line(data["waiting_notes"])
     lines += [f"last run: {data['last_run_at'] or 'never (no run evidence)'}",
               f"pending reviews: {data['pending_reviews']} ({review_cmd} list)"]
     if data["unverifiable_decisions"]:
@@ -211,8 +236,6 @@ def _run_supervisor_locked(
                 continue
         new_deltas.append(path)
     new_delta_refs = [_rel(root, path) for path in new_deltas]
-    changed_file_count = _changed_file_count(new_deltas)
-    max_files = config["max_files_per_cycle"]
     if state.get("last_run_at") is None and not state["runs"] and not state["recovery"]["last_error"]:
         # A standalone worker can initialize the world without supervising a run.
         # Record the first supervisor attempt before workers run or inputs are archived.
@@ -222,14 +245,11 @@ def _run_supervisor_locked(
                           "If the pass has stopped, resolve any storage error and run it again.",
         }}
         _write_json(state_path, initial)
-    if changed_file_count > max_files:
-        return _blocked(root, state, generated_at, "file_count_limit",
-                        f"{changed_file_count} changed files exceeds limit {max_files}", new_delta_refs)
 
     plan: list[str] = []
     outputs: list[dict[str, Any]] = []
     snapshots: dict[str, tuple[dict[str, bytes], set[str]] | None] = {}
-    if new_deltas:
+    if new_deltas or context_needs_rebuild(root, config["max_files_per_cycle"]):
         if not _can_route(config, "phase1_delta", "context_builder"):
             return _blocked(root, state, generated_at, "routing_disabled",
                             "phase1_delta -> context_builder is disabled; intake remains queued", new_delta_refs)
@@ -263,12 +283,6 @@ def _run_supervisor_locked(
                                               "execution_engine exceeded its runtime limit", new_delta_refs, snapshots,
                                               plan=plan, worker_outputs=outputs)
 
-    limit = config["max_payload_bytes"]
-    oversized = _oversized_artifact(root, outputs, limit)
-    if oversized is not None:
-        return _blocked_with_rollback(root, state, generated_at, "payload_size_limit",
-                                      f"{oversized} exceeds limit {limit} bytes", new_delta_refs, snapshots,
-                                      plan=plan, worker_outputs=outputs)
     if needs_execution and not _can_route(config, "context_builder", "execution_engine"):
         return _blocked(root, state, generated_at, "routing_disabled",
                         "context_builder -> execution_engine is disabled; context remains queued", new_delta_refs,
@@ -286,6 +300,11 @@ def _run_supervisor_locked(
         if remaining:
             status = "failed"
             recovery = {**_clear_recovery(), "last_error": "delta_archive_error: could not archive " + ", ".join(remaining)}
+    oversized = _oversized_artifact(root, config["max_payload_bytes"]) if status != "failed" else None
+    if oversized is not None:
+        # The work is finished and may have been paid for: keep it, and say so until a note or the limit changes.
+        return _blocked(root, state, generated_at, "payload_size_limit", oversized, new_delta_refs,
+                        plan=plan, worker_outputs=outputs)
     return _finish_supervisor(root, state, generated_at, status, plan, outputs, recovery, new_delta_refs)
 
 
@@ -563,32 +582,25 @@ def _can_route(config: dict[str, Any], source: str, target: str) -> bool:
     return target in workers and (source, target) in dependencies
 
 
-def _changed_file_count(delta_paths: list[Path]) -> int:
-    """Changed files the workers would actually process. Items held for review are
-    excluded: they re-surface every run and are not worked, so a pile of held files
-    must not wedge the loop behind a limit that deciding them cannot clear."""
-    count = 0
-    for path in delta_paths:
-        try:
-            delta = _validated_delta(_read_json(path), path)
-        except UnsafePathError:
-            raise
-        except (OSError, ValueError, RecursionError):
-            continue  # Intake owns quarantine/error classification; invalid data is never counted.
-        count += sum(1 for change in delta["changes"] if not change["review_reasons"])
-    return count
+def waiting_count(root: Path) -> int:
+    """Notes past max_files_per_cycle that the saved context holds for the next pass."""
+    path = _resolve_under_root(root, "cache/workers/context_builder/context_package.json")
+    return len(read_validated(path, "context_package").get("deferred_items", [])) if path.exists() else 0
 
 
-def _oversized_artifact(
-    root: Path,
-    worker_outputs: list[dict[str, Any]],
-    max_payload_bytes: int,
-) -> str | None:
-    for output in worker_outputs:
-        for artifact in output["outputs"]["artifacts"]:
-            path = _resolve_under_root(root, artifact)
-            if path.exists() and path.stat().st_size > max_payload_bytes:
-                return artifact
+def _oversized_artifact(root: Path, limit: int) -> str | None:
+    """Say which file of the current batch is over the limit, on every pass while it is."""
+    for reference in ("context_builder/context_package.json", "context_builder/context_package.md",
+                      "execution_engine/draft.json", "execution_engine/draft.md"):
+        path = file_path(_resolve_under_root(root, f"cache/workers/{reference}"))
+        size = path.stat().st_size if path.exists() else 0
+        if size > limit and path.name == "context_package.json":  # notes waiting for a later pass are not this batch
+            context = read_validated(path, "context_package")
+            context.pop("deferred_items", None)
+            size = len((json.dumps(context, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+        if size > limit:
+            return (f"{_rel(root, path)} is {size} bytes and max_payload_bytes is {limit}. "
+                    "It was kept, and it won't be drafted again until a note changes")
     return None
 
 
@@ -625,17 +637,20 @@ def _run_worker_with_runtime(
 ) -> dict[str, Any]:
     started = time.monotonic()
     max_runtime = float(config.get("max_worker_runtime_seconds", DEFAULT_CONFIG["max_worker_runtime_seconds"]))
-    model_timeout = max(float(config.get("model_timeout_seconds", max_runtime)), 0.001)
+    # a little under the worker's limit, so a slow call fails on its own: an overrun puts back every worker's files, paid ones too
+    model_timeout = max(float(config.get("model_timeout_seconds", max_runtime * 0.95)), 0.001)
     output = run_worker(
         root,
         worker_id,
         now=generated_at,
         model_timeout_seconds=model_timeout,
+        max_files=config["max_files_per_cycle"],
         _supervised=True,
     )
     runtime_seconds = time.monotonic() - started
     output["runtime_seconds"] = round(runtime_seconds, 6)
-    if runtime_seconds > max_runtime:
+    if runtime_seconds > max_runtime and not any(error["code"] == "output_limit" for error in output["errors"]):
+        # A reply that hit the output limit is slow and already an error; a rollback would forget it was paid for.
         if output["status"] == "complete" and output.get("model_completed"):
             output["errors"] = [*output["errors"], {
                 "code": "model_runtime_exceeded",
@@ -735,6 +750,8 @@ def main() -> int:
         if args.status:
             print(json.dumps(status_data(args.root), indent=2) if args.json else status_summary(args.root))
             return 0
+        if off := model.off_line(args.root):
+            print(off, file=sys.stderr)
         result = run_supervisor(args.root)
     except RuntimeError as exc:  # another phase1/supervisor/review holds the lock
         print(f"busy: {exc}\nNext: wait for the current lock owner, then retry", file=sys.stderr)
@@ -750,9 +767,14 @@ def main() -> int:
                 print(f"warning: {entry['message']}")
     if result["recovery"]["operator_action_required"]:
         print(f"pending: {result['recovery']['pending_review_payload']}")
+        if message := _block_message(args.root, result["recovery"]["blocked_reason"]):
+            print(f"reason: {message}")
+    print("".join(line + "\n" for line in _waiting_line(waiting_count(args.root))), end="")
     if result["status"] == "failed":
         error = result["recovery"]["last_error"] or "worker failed"
         print(f"error: {error}\nNext: {_next_action(error, args.root)}", file=sys.stderr)
+    elif result["status"] == "blocked":
+        print(f"Next: {status_data(args.root)['next']}")
     # Exit codes: 0 ok, 1 failed (retry after fixing) or busy, 2 blocked (operator action required).
     return {"failed": 1, "blocked": 2}.get(result["status"], 0)
 
