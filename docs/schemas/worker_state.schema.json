@@ -53,6 +53,9 @@
     "last_templates_sha256": {
       "$ref": "#/$defs/Hash"
     },
+    "refused_request_sha256": {
+      "$ref": "#/$defs/Hash"
+    },
     "retired_context_sha256": {
       "$ref": "#/$defs/Hash"
     },

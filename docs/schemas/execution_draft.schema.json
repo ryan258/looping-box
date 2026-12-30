@@ -21,6 +21,10 @@
         "approved_review": {
           "$ref": "#/$defs/ReviewID"
         },
+        "cut_off_at": {
+          "minimum": 1,
+          "type": "integer"
+        },
         "draft": {
           "type": "string"
         },
@@ -121,6 +125,9 @@
         "$ref": "#/$defs/DraftItem"
       },
       "type": "array"
+    },
+    "request_sha256": {
+      "$ref": "#/$defs/Hash"
     },
     "schema": {
       "const": "looping-box.execution-draft.v1"

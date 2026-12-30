@@ -134,6 +134,12 @@
       },
       "type": "array"
     },
+    "deferred_items": {
+      "items": {
+        "$ref": "#/$defs/ContextItem"
+      },
+      "type": "array"
+    },
     "generated_at": {
       "$ref": "#/$defs/Timestamp"
     },
