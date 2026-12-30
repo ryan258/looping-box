@@ -1,5 +1,39 @@
 # Changelog
 
+## Unreleased — daily path (2026-12-29; review LP1 to LP14)
+
+Older saved files still load. New optional fields: `deferred_items` in the context
+package; `request_sha256` and `cut_off_at` in the execution draft.
+
+- A rejection replaces an approval whose item has no finished draft yet, and an approval
+  replaces a rejection. A released item says `review_already_released`. Repeating an
+  interrupted decision writes its missing audit event, marked `logged_late` (LP1, LP6).
+- A clean note that is renamed, moved, swapped, put back, or changed back is drafted
+  again, and notes an earlier version skipped after a rename are picked up (LP2).
+- An approved note that leaves the inbox and comes back is held again. It used to be
+  skipped without a draft. One that is edited and changed back is drafted again.
+- A note about a help-desk owner turns every model off, however Looping is started, because
+  owners were promised their names never reach one. `run`, `supervisor`, `worker`, `doctor`
+  and approvals say `Model off`, which note did it, and what to do. Drafts a model already
+  wrote stay, and aren't bought twice.
+- A model call that times out says it may still be charged, and which limits to change.
+  Without `model_timeout_seconds`, a call gives up at 95% of the worker limit, so finished
+  work in the same pass is kept.
+- More than `max_files_per_cycle` notes no longer blocks the pass. The first 20 are
+  drafted and the rest wait for the next run (LP9).
+- A draft over `max_payload_bytes` is kept instead of rolled back, and isn't paid for
+  again. A finished draft survives an interruption the same way (LP4, LP13).
+- A request that hit the output limit with nothing usable isn't sent again until it
+  changes, and `Next:` names the settings to change. `refused_request_sha256` is a new
+  optional field in worker state. Changing `max_files_per_cycle` splits an undrafted batch again.
+- `MODEL_MAX_TOKENS` caps each call (default 16384), and each call prints its role,
+  model, tokens, and reported cost (LP3). The checking model's PASS counts with
+  formatting around it, and a refusal quotes its first line (LP14).
+- `review next` accepts `s` and `q` at the note prompt. `--root` works after any
+  `review` subcommand. A held run ends with `Next: looping-box review next` (LP10, LP11).
+- `run` names the file types it ignored (LP8). `reset --yes` clears what runs made (LP12).
+  `doctor` names the key file and says to keep a copy off the machine (LP5).
+
 ## Unreleased — scripting and completion (2026-12-23; review E06, E17)
 
 - `--json` on `status`, `doctor`, `report`, and `run` (final summary; progress

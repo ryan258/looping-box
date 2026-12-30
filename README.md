@@ -114,12 +114,12 @@ and `looping-box-review` entry points remain supported.
 | `supervisor --status [--root R]` | Inspect only; wins if both flags occur |
 | `worker context_builder --dry-run [--root R]` | Plan context work without writes or model calls; planned files print as `planned:` lines, written ones as `artifact:` |
 | `worker execution_engine [--root R]` | Write drafts from eligible current context |
-| `review [--root R] list [--json]` | List current reviews |
-| `review [--root R] next` | Walk pending reviews in a terminal: approve, reject, skip, quit |
-| `review [--root R] show ID` | Inspect one current review |
-| `review [--root R] approve ID --note TEXT` | Record signed approval for drafting |
-| `review [--root R] reject ID --note TEXT` | Record a signed rejection |
-| `review [--root R] key` / `audit` | Inspect key usability / audit chains |
+| `review list [--json]` | List current reviews. Every `review` subcommand takes `--root R` |
+| `review next` | Walk pending reviews in a terminal: approve, reject, skip, quit |
+| `review show ID` | Inspect one current review |
+| `review approve ID --note TEXT` | Record signed approval for drafting |
+| `review reject ID --note TEXT` | Record a signed rejection |
+| `review key` / `audit` | Inspect key usability / audit chains |
 | `gate [--root R] explain FILE` | Read-only: reasons, classes, and matching lines (exit 2 = would hold) |
 | `gate [--root R] eval DIR` | Read-only: score the gate on `DIR/hold/*` and `DIR/pass/*` |
 | `export` / `backup [--root R] --out FILE` | Evidence bundle / whole-workspace backup (`.tar.gz`) |
@@ -127,6 +127,7 @@ and `looping-box-review` entry points remain supported.
 | `anchor [--root R] [--to FILE \| --check FILE]` | Record or check audit-chain heads outside the workspace |
 | `doctor [--root R] [--json]` | Read-only local checks and remedies |
 | `report [--root R] [--since PREFIX] [--json]` | Markdown activity and integrity report |
+| `reset [--root R] --yes` | Delete what runs made: note copies, drafts, decisions, logs. Never the inbox, config, `.env` or review key. Without `--yes` it only shows what would go |
 | `completion zsh\|bash` | Print a shell completion script to stdout; installs nothing |
 
 `--json` on `status`, `doctor`, `report`, `run`, and `review list` prints one JSON
@@ -149,8 +150,8 @@ point inside the root. Input symlinks are skipped.
 Two deliberate defaults differ: `init [DIR]` uses its positional directory or
 cwd, ignoring `LOOPING_BOX_ROOT`; `startday.sh` uses explicit `--root`, then
 `LOOPING_BOX_ROOT`, then the script's directory. The wrapper prefers checkout
-source and performs `run`. For review, put the root **before** the subcommand:
-`looping-box review --root ~/looping-workspace list`.
+source and performs `run`. For review, `--root` works before or after the subcommand:
+`looping-box review list --root ~/looping-workspace`.
 
 `run` and `startday.sh` reject `--input-dir`, `--sop`, `--state`, `--delta-dir`,
 and `--staging-dir` with usage exit 2 before work. Those flags remain available
@@ -171,6 +172,7 @@ gate keywords and smaller input byte limit still apply.
 | Doctor | No failures; warnings allowed | Failure findings | Usage error |
 | Report/audit | Available chains valid | Broken chain or invalid/unreadable evidence | Usage error |
 | Init | Scaffold ready | Invalid path/config or I/O failure | Usage error |
+| Reset | Deleted | Not a workspace, unsafe path, or busy | `--yes` missing: nothing deleted, or usage error |
 
 An unknown command and a supervisor invocation without `--once` or `--status`
 are usage errors. Report date prefixes accept `YYYY`, `YYYY-MM`, `YYYY-MM-DD`,
@@ -193,10 +195,10 @@ configuration keys are errors. See [schema documents](docs/schemas/) and the
 | Supported extensions | `.md`, `.txt`, `.json` (case-insensitive) |
 | `max_excerpt_chars` | 500 |
 | `max_file_bytes` | 1,000,000 |
-| `max_files_per_cycle` | 20 processable change entries before collapse |
-| `max_payload_bytes` | 65,536 |
+| `max_files_per_cycle` | 20 notes drafted per pass. The rest wait, and `run` and `status` say how many |
+| `max_payload_bytes` | 65,536. A larger draft is kept and reported as blocked until a note or the limit changes |
 | `max_worker_runtime_seconds` | 120 seconds for the post-run check |
-| `model_timeout_seconds` | Optional per-request transport timeout. Uses the worker limit when omitted |
+| `model_timeout_seconds` | Optional per-request transport timeout. Uses 95% of the worker limit when omitted, so a slow call fails before the pass is undone |
 | `stale_lock_seconds` | Not shipped; deprecated, accepted in older configs and ignored |
 | Workers / routing | `phase1_delta → context_builder → execution_engine` |
 
@@ -225,8 +227,10 @@ lists disable routing and leave eligible work blocked.
 Within the file cap, hashing and decoding use one bounded byte snapshot.
 Oversized inputs are **streamed for hashing**, held as `oversized_input`, and
 receive empty routes/excerpts. Every scan with supported inputs writes a delta,
-even if all entries are skipped. Removing a previously tracked source emits a
+even if all entries are skipped. Files of other types, such as TextEdit's `.rtf`,
+are counted on an `ignored:` line. Removing a previously tracked source emits a
 removal-only delta; a later empty scan with no removals writes state but no delta.
+A clean note that is renamed, moved, put back, or changed back is drafted again.
 Latest held or removed entries suppress older queued content. Workers recheck
 source/policy freshness and preserve undrafted eligible carry-over.
 If a newer scan supersedes saved context, rebuild it before running execution
@@ -267,14 +271,18 @@ shows how to check the resulting draft.
 To reject the item, use `looping-box review reject REVIEW_ID --note 'Do not include this source'`.
 `looping-box review next` walks the queue in a terminal: it shows the source,
 reasons, and redacted excerpt, then takes `a`, `r`, `s`, or `q` and a note
-(Enter accepts the default). A `blocked` item needs a typed `override`; a
+(Enter accepts the default; `s` or `q` there backs out). A `blocked` item needs a typed `override`; a
 `forbidden` item cannot be approved there.
+Until an approved item has a finished draft, a rejection replaces the approval; an
+approval can also replace a rejection. After that the command says
+`review_already_released`. The replaced record stays in `staging/archive/`.
+An approved note that leaves the inbox and comes back is held for a new decision.
 Approval normally requires an interactive terminal. Notes must be nonblank.
 `blocked` requires `--allow-blocked`; `forbidden` cannot be approved.
 Approval rechecks current source and policy. New approvals bind the signed
 record to both the review payload and the verifier result. A fresh approval can
-resume a previously released item that had yet to draft. Previously drafted bytes
-stay deduplicated, and edited bytes have a new identity.
+resume a previously released item that had yet to draft. Reviewed bytes that were
+already drafted are not drafted twice, and edited bytes have a new identity.
 
 The signing key is `LOOPING_BOX_REVIEW_KEY`, or
 `${XDG_CONFIG_HOME:-~/.config}/looping-box/review.key`; a missing file is created
@@ -299,6 +307,14 @@ process. Workspace values stay scoped to that root. The execution-model ID,
 endpoint, input mode, and templates selected for the current context determine
 when to redraft. Edits to unrelated templates and key-only changes under the
 same model configuration leave the draft current.
+
+**Limits and cost.** `MODEL_MAX_TOKENS` caps the output of each call (default 16384).
+A draft that hits the cap says so in its last line. Raising the cap redrafts it if it is
+in the latest batch; for an older one, raise the cap and edit the note.
+A cut-off batch of several notes fails, and that same request is never sent again:
+raise the cap, or lower `max_files_per_cycle` so fewer notes share a reply. Each call prints one
+line: `model call: ROLE, MODEL, 812 tokens in, 240 out, $0.00032`, with the numbers
+the provider reported. There is no daily cap.
 
 **Local model.** Ollama or LM Studio serve an OpenAI-compatible
 endpoint on this machine:
@@ -365,10 +381,14 @@ Verify checks the hashes, audit chains, and expected review events. With the
 review key, it also checks active and archived decisions individually.
 Restore verifies and runs doctor in a private staging directory before placing
 the recovered files in the requested destination. It reports unverifiable
-historical decisions and preserves their original bytes. Keep the review key
-separately. File permissions after restore are private.
+historical decisions and preserves their original bytes. No bundle includes the
+review key; `doctor` names the file, so keep a copy off this machine. File permissions after restore are private.
 An anchor is only as strong as the place it is kept: a file in a git repository you push,
-or a note outside this machine. Retention (archiving old deltas and history) and schema
+or a note outside this machine.
+
+Excerpts of a note stay in `cache/` and `staging/` after you delete or reject it.
+`looping-box reset` shows what clearing them would delete, and `reset --yes` does it.
+That includes drafts, signed decisions, and the audit log. Retention (archiving old deltas and history) and schema
 migration are not provided yet.
 
 Local verification commands for this candidate:

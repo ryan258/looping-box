@@ -52,7 +52,7 @@ and export a verifiable evidence bundle.
 | Tests | 25 modules, 383 `def test_` methods, 8,425 lines; offline; last recorded 382 OK / 1 skip on 3.15.0 (99.8 s). [recorded] |
 | CI | Ubuntu 3.9 (pinned 24.04) / 3.12 / 3.14 / 3.15, macOS 3.12, wheel install check, Ruff `F,B`. Last recorded run failed only on 3.9 setup; matrix since repinned, unverified. [recorded] |
 | Docs | Roughly 4,000+ lines of Markdown across README, REVIEW, ROADMAP, CHANGELOG, acceptance results, two dated reviews, history, demos, 101-ways, 50 examples, sales demos, and a full brand/marketing kit (strategy, SWOT, launch copy, playbook, one-sheet PDF, fonts). |
-| Companion spec | `../looping-box-spec/{spec,tasks,plan}.md` governs 0.2.0 (T01–T12, A01–A31). |
+| Companion spec | `~/Projects/_archive/looping-box-spec/{spec,tasks,plan}.md` (archived) governed 0.2.0 (T01–T12, A01–A31). |
 
 ---
 
@@ -385,6 +385,10 @@ C11 (Python floor/cap is an owner choice).
   Backup/restore, its prerequisite, is now in place.
 
 ## 8e. Dec 23 status (2026-12-23)
+
+Update, December 29: the spec that blocks E16, E08, and E09 below is archived at
+`~/Projects/_archive/looping-box-spec`. Nobody is amending it, so what these three
+wait on is the owner's choice, not a spec change.
 
 - **E06 done:** `--json` on `status`, `doctor`, `report`, and `run` (final summary: the
   status fields plus `exit_code`, on exit 0 or 2), following `review list --json`. Text

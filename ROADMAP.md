@@ -22,7 +22,7 @@ example runs. The records show provider-reported cost when available. The
 covers the examples, approval flow, and model runs.
 
 The [December focused operator run](REVIEW.md#december-5-focused-acceptance)
-and subsequent 400-test offline suite pass on Python 3.15.0 (macOS) are
+and the later full offline suite passes (471 tests on December 29, 2026) are
 recorded in [REVIEW.md](REVIEW.md). The next local-use milestone is one
 recurring workflow such as meeting notes or a dictated backlog. Track how often
 an ordinary note is held, how much work a draft needs before use, and whether

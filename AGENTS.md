@@ -15,7 +15,7 @@ Local, stdlib-only Python loop: `inbox/` → phase1 (hash-dedup, keyword gate) �
 
 ## Source change checks
 
-Trace affected imports, callers, routes, templates, and focused tests with native repository searches and source reads before editing. Keep unresolved references explicit and follow Ryan's current verification instructions. Staging, commits, pushes, deployment, and publication require his explicit delegation of that action.
+Run GitNexus impact on a symbol before editing it, as the block below says. Then confirm with a text search and source reads, which also cover what the graph can't see: templates, config, docs, strings and `UNKNOWN` results. Keep unresolved references explicit and follow Ryan's current verification instructions. Staging, commits, pushes, deployment, and publication require his explicit delegation of that action.
 
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence

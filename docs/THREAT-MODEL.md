@@ -62,14 +62,16 @@ records are kept in `logs/transactions/`. [Example guide](50-offline-examples.md
    are not capped. Per-worker limits do not establish global bounds.
 5. **Post-return runtime checks.** A completed model result can survive a runtime
    overrun with a warning. Failed and unfinished work still follows the recovery
-   path, and payload limits still apply. The request timeout limits transport
+   path. The payload limit reports an oversized draft; it does not discard it. The request timeout limits transport
    operations. There is no hard subprocess deadline or total memory cap.
 6. **Bounded drafting input.** Offline and default remote drafts use excerpts.
    Loopback and explicitly enabled remote numbered input can use up to 12,000
    screened characters per source. Oversized approved sources supply no drafting
    text to the model. Citation flags check line bounds.
 7. **Operator-managed retention.** State, history, archives, logs, and old reviews
-   accumulate. There is no automatic compaction or encrypted storage.
+   accumulate. Excerpts of a deleted or rejected note stay in them until
+   `looping-box reset --yes`, which also deletes signed decisions and the audit log.
+   There is no automatic compaction or encrypted storage.
 8. **Partial crash recovery.** Individual writes are atomic; multi-file updates
    are not a database transaction. Arbitrary crashes/state rollback can cause
    replay or inconsistent evidence. General exactly-once behavior is not promised.

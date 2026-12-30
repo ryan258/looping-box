@@ -1,8 +1,8 @@
 # Review status — 0.2.0 local candidate
 
 This document separates implemented behavior from remaining acceptance work.
-The controlling build contract is the existing sibling `looping-box-spec/spec.md`
-and its bounded task list. The broader source review is retained in
+The build contract for 0.2.0 was `looping-box-spec/spec.md` and its bounded task
+list, now archived at `~/Projects/_archive/looping-box-spec`. The broader source review is retained in
 [PROJECT-REVIEW-2026-10-13.md](docs/PROJECT-REVIEW-2026-10-13.md) as historical
 findings and proposals; it is not evidence that current acceptance is complete.
 
@@ -39,7 +39,8 @@ runtime changes through source-checkout tests. After restoring forward draft
 publication order (`draft.json` before `draft.md` and per-source drafts) and
 moving the `tests/test_cli.py` main block to the end of the file, the full
 offline suite passed **400 tests in 58.683s, OK (skipped=1)** on Python 3.15.0
-(macOS), with clean `ruff check src tests` output. The current-tree installed
+(macOS), with clean `ruff check src tests` output. On December 29, 2026 the suite
+passed **471 tests, OK (skipped=1)** on Python 3.15.2 (macOS). The current-tree installed
 wheel, full platform matrix, and live model behavior have separate evidence
 requirements.
 

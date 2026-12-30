@@ -3,7 +3,7 @@
 This record applies to the historical local runs below. [Current checkout
 status](../REVIEW.md) tracks acceptance for the December 5 corrections.
 
-Contract: sibling `looping-box-spec/spec.md`, revision 2.0. T12 local evidence
+Contract: `looping-box-spec/spec.md`, revision 2.0 (archived at `~/Projects/_archive/looping-box-spec`). T12 local evidence
 complete. The original aggregate failure is retained below; the repaired aggregate
 passed, then the full suite exposed four legacy test defects which were repaired.
 The final full-suite offline run and isolated installed-wheel acceptance have both
